@@ -98,7 +98,119 @@ try {
 SCRIPT_NAME = "{slug}-update-{pid}.ps1"
 """Named after the app and this pid, in %TEMP%."""
 
+MACOS_SCRIPT = r"""#!/bin/sh
+set -u
+
+WAIT_PID="$1"
+TIMEOUT="$2"
+INSTALLER="$3"
+RELAUNCH="${4:-}"
+LOG="${5:-}"
+SCRIPT_SELF="$0"
+
+if [ -z "$LOG" ]; then
+    LOG="${SCRIPT_SELF%.sh}.log"
+fi
+
+note() {
+    printf '%s  %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG"
+}
+
+installed=0
+cleanup() {
+    if [ "$installed" -eq 1 ]; then
+        rm -f "$LOG" 2>/dev/null || true
+    fi
+    rm -f "$SCRIPT_SELF" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+note "waiting up to ${TIMEOUT}s for process ${WAIT_PID} to exit"
+waited=0
+while kill -0 "$WAIT_PID" 2>/dev/null; do
+    if [ "$waited" -ge "$TIMEOUT" ]; then
+        note "timed out waiting for process ${WAIT_PID}"
+        break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
+note "process ${WAIT_PID} is gone (waited ${waited}s)"
+
+case "$INSTALLER" in
+    *.pkg)
+        note "running: /usr/sbin/installer -pkg $INSTALLER -target CurrentUserHomeDirectory"
+        if /usr/sbin/installer -pkg "$INSTALLER" -target CurrentUserHomeDirectory >> "$LOG" 2>&1; then
+            installed=1
+            note "installer succeeded"
+        else
+            code=$?
+            note "installer exited with ${code}; opening visibly"
+            /usr/bin/open "$INSTALLER" >/dev/null 2>&1 || true
+        fi
+        ;;
+    *.tar.gz|*.tgz)
+        slug="dti"
+        case "$INSTALLER" in
+            *-released*) slug="dti" ;;
+            *)
+                case "$RELAUNCH" in
+                    *dti-debug*) slug="dti-debug" ;;
+                esac
+                ;;
+        esac
+        dest_root="${HOME}/Library/Application Support/${slug}"
+        staging="$(mktemp -d "${TMPDIR:-/tmp}/${slug}-stage.XXXXXX")"
+        note "extracting $INSTALLER into $staging for $dest_root"
+        if /usr/bin/tar -xzf "$INSTALLER" -C "$staging" >> "$LOG" 2>&1; then
+            inner="$(find "$staging" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+            if [ -n "$inner" ]; then
+                mkdir -p "$(dirname "$dest_root")"
+                rm -rf "${dest_root}.old" 2>/dev/null || true
+                if [ -d "$dest_root" ]; then
+                    mv "$dest_root" "${dest_root}.old"
+                fi
+                if mv "$inner" "$dest_root"; then
+                    if [ "$slug" = "dti-debug" ] && [ -f "$dest_root/dti" ] && [ ! -f "$dest_root/dti-debug" ]; then
+                        mv "$dest_root/dti" "$dest_root/dti-debug"
+                    fi
+                    mkdir -p "${HOME}/.local/bin"
+                    ln -sf "$dest_root/$slug" "${HOME}/.local/bin/$slug"
+                    rm -rf "${dest_root}.old" 2>/dev/null || true
+                    installed=1
+                    note "archive install succeeded"
+                else
+                    if [ -d "${dest_root}.old" ]; then
+                        mv "${dest_root}.old" "$dest_root"
+                    fi
+                    note "failed moving staged bundle into $dest_root"
+                fi
+            else
+                note "archive contained no top-level directory"
+            fi
+        else
+            note "tar extraction failed"
+        fi
+        rm -rf "$staging" 2>/dev/null || true
+        ;;
+    *)
+        note "unsupported installer type: $INSTALLER"
+        /usr/bin/open "$INSTALLER" >/dev/null 2>&1 || true
+        ;;
+esac
+
+if [ "$installed" -eq 1 ] && [ -n "$RELAUNCH" ] && [ -x "$RELAUNCH" ]; then
+    note "relaunching $RELAUNCH"
+    /usr/bin/osascript -e 'on run argv' -e 'tell application "Terminal" to do script (quoted form of item 1 of argv)' -e 'end run' "$RELAUNCH" >/dev/null 2>&1 || true
+fi
+"""
+"""POSIX waiter script for macOS per-user installer handover."""
+
+MACOS_SCRIPT_NAME = "{slug}-update-{pid}.sh"
+"""Named after the app and this pid, in $TMPDIR."""
+
 NOT_WINDOWS = "handing over to an installer is Windows-only"
+NOT_MACOS = "handing over to a macOS installer requires macOS"
 NO_INSTALLER = "the installer is not where it was downloaded to"
 NO_SCRIPT = "the update script could not be written: {error}"
 NOT_STARTED = "the installer could not be started: {error}"
@@ -167,3 +279,68 @@ class WindowsHandover(HandoverPort):
         if getattr(sys, "frozen", False):
             argv += ["-Relaunch", str(Path(sys.executable).resolve())]
         return argv
+
+
+class MacOSHandover(HandoverPort):
+    """`HandoverPort` over a detached POSIX shell waiter written at runtime."""
+
+    def __init__(
+        self, timeout: int = WAIT_TIMEOUT_SECONDS, folder: Path | None = None
+    ) -> None:
+        self._timeout = timeout
+        self._folder = folder
+
+    def hand_over(self, installer: Path) -> str:
+        if sys.platform != "darwin":
+            return NOT_MACOS
+        if not installer.is_file():
+            return NO_INSTALLER
+
+        try:
+            script = self._write_script()
+        except OSError as error:
+            return NO_SCRIPT.format(error=error)
+
+        try:
+            subprocess.Popen(
+                self._argv(script, installer),
+                start_new_session=True,
+                close_fds=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as error:
+            script.unlink(missing_ok=True)
+            return NOT_STARTED.format(error=error)
+        return ""
+
+    def _write_script(self) -> Path:
+        folder = self._folder or Path(tempfile.gettempdir())
+        folder.mkdir(parents=True, exist_ok=True)
+        script = folder / MACOS_SCRIPT_NAME.format(slug=naming.APP_SLUG, pid=os.getpid())
+        script.write_text(MACOS_SCRIPT, encoding="utf-8")
+        script.chmod(0o700)
+        return script
+
+    def _argv(self, script: Path, installer: Path) -> list[str]:
+        relaunch = (
+            str(Path(sys.executable).resolve())
+            if getattr(sys, "frozen", False)
+            else ""
+        )
+        return [
+            "/bin/sh",
+            str(script),
+            str(os.getpid()),
+            str(self._timeout),
+            str(installer.resolve()),
+            relaunch,
+        ]
+
+
+def default_handover() -> HandoverPort:
+    """The handover adapter for the operating system this process runs on."""
+    if sys.platform == "darwin":
+        return MacOSHandover()
+    return WindowsHandover()

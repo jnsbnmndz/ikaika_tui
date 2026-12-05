@@ -29,10 +29,11 @@ python -m company_tui check            # everything the definition of done asks 
 python -m unittest discover
 ```
 
-Building, releasing and signing go through one PowerShell entry point, and the
-GitHub Actions workflows call that same file rather than restating the steps in
-YAML — a workflow with its own list of steps is a second, silently diverging
-answer to what a release is, and it is the one nobody can run locally.
+Building, releasing and signing go through one entry point per OS (`.\script.ps1` on
+Windows, `./script.sh` on macOS), and the GitHub Actions workflows call those same files
+rather than restating the steps in YAML — a workflow with its own list of steps is a
+second, silently diverging answer to what a release is, and it is the one nobody can run
+locally.
 
 ```powershell
 .\script.ps1                              # commands are discovered from scripts\
@@ -43,6 +44,15 @@ answer to what a release is, and it is the one nobody can run locally.
 .\script.ps1 build-app -Sign              # freeze; -Optimize 0|1|2, -Python 3.14
 .\script.ps1 benchmark -UpdateReadme      # time the variants, write README's table
 .\script.ps1 build-installer -Sign        # wrap it in NSIS
+```
+
+```sh
+./script.sh                               # commands are discovered from scripts/mac/
+./script.sh setup-dev-env                 # one-shot setup: uv, .venv, ruff, PyInstaller, pre-push hook
+./script.sh check-all                     # the macOS gate; --install-hook for pre-push
+./script.sh build-app                     # freeze and ad-hoc sign (--sign for Developer ID)
+./script.sh benchmark                     # time startup across bytecode levels
+./script.sh build-installer               # per-user .pkg + portable .tar.gz
 ```
 
 A debug build is a **separate install**, not a replacement: directory, Add/Remove entry,
@@ -188,13 +198,14 @@ A launcher can open straight on a capability — `python -m company_tui --start 
 A command's output is dead text: `ProcessRunner.stream` starts a child with no stdin and
 appends its stdout, so anything browse-shaped has to be done by re-running the command with
 a different argument and holding the last listing in your head. The list protocol is the
-narrow fix for that, and it is **experimental and off**.
+narrow fix for that, and it is **on by default** (opt-out via `= false` in `[experimental]`).
 
 **Two keys, and either one alone changes nothing.** `[experimental]` carries
-`interactive_lists` (off by default, a toggle in Advanced), and the command itself declares
-`"interactive": true` in its manifest. `templates/scripts.py: _list_view` is where they
-meet; it answers `None` unless both said yes, and `None` is what leaves a run byte for byte
-as it was — no stdin pipe, no `DTI_INTERACTIVE` in the environment, nothing parsed.
+`interactive_lists` (on by default, a toggle in Advanced; written to `dti.toml` only when
+set to `false`), and the command itself declares `"interactive": true` in its manifest.
+`templates/scripts.py: _list_view` is where they meet; it answers `None` unless both said
+yes, and `None` is what leaves a run byte for byte as it was — no stdin pipe, no
+`DTI_INTERACTIVE` in the environment, nothing parsed.
 
 The protocol is `domain/interactive.py` and it is deliberately small. A command that sees
 `DTI_INTERACTIVE=1` may print `@dti:rows {json}` on stdout; the toolbox shows the rows as a
@@ -210,8 +221,9 @@ The same command run in a plain terminal sees nothing set and prints for a perso
 the whole reason the switch is an environment variable rather than a flag.
 
 A listing may also carry a `timeout` and a `default`, and then it answers itself. That is a
-**third** switch — `timed_prompts`, beside `interactive_lists` in `[experimental]`, off —
-and it is the one that acts without being asked, which is why it is separate. Off, the gate
+**third** switch — `timed_prompts`, beside `interactive_lists` in `[experimental]`, on by
+default (opt-out via `= false`) — and it is the one that acts without being asked, which is
+why it is separate. Off, the gate
 wraps the view in `Untimed` and both fields are gone before the screen sees a listing,
 rather than the screen holding a flag it has to remember to check; that is also what makes
 the degraded path honest, since a command is never told whether its countdown is live and so
@@ -243,8 +255,9 @@ Some commands are not a run at all but a **place**: a remote store, a bucket, a 
 database's tables, a log archive, a branch's history. `"view": "browser"` on a script entry
 opens `presentation/browser_screen.py` — breadcrumb, tree, table, action bar, status line —
 **instead of** the configuration form and the terminal, which are absent rather than hidden.
-A **fourth** switch, `browser_view` in `[experimental]`, off, and the manifest has to say so
-too; `templates/scripts.py: browses` is where they meet, answered *before* anything is
+A **fourth** switch, `browser_view` in `[experimental]`, on by default (opt-out via
+`= false`), and the manifest has to say so too; `templates/scripts.py: browses` is where
+they meet, answered *before* anything is
 launched because what it decides is which screen the user is looking at. A browser action is
 therefore launched on the answers its manifest already carries (`script_actions.answers`): a
 form is for a run you configure, and this is not one.
@@ -523,7 +536,7 @@ The app also asks for itself, once, as it starts: `application/updates.py` runs 
 - `python -m unittest discover` passes.
 - `python -m company_tui list` succeeds.
 - `python -m company_tui doctor` succeeds.
-- `.\script.ps1 check-all` passes. It is the same gate CI runs, and it reports a
+- `.\script.ps1 check-all` (Windows) or `./script.sh check-all` (macOS) passes. It is the same gate CI runs, and it reports a
   missing linter as SKIP rather than FAIL — an incomplete machine is not a broken
   repository — while listing every skip, because "everything passed" when three
   checks never ran is the report that gets believed and should not be.

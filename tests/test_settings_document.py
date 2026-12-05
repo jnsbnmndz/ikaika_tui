@@ -17,6 +17,8 @@ from company_tui.domain.updates import (
     CHANNEL_ANY,
     DEFAULT_API_BASE,
     DEFAULT_ASSET_PATTERN,
+    MACOS_ARM64_ASSET_PATTERN,
+    WINDOWS_ASSET_PATTERN,
     UpdateSource,
 )
 
@@ -139,6 +141,47 @@ class ReadingSomethingOdd(unittest.TestCase):
         document["scaffold"]["workspace_root"] = ""
         settings, _ = read_document(document, Settings())
         self.assertEqual(".", settings.workspace_root)
+
+    def test_check_on_launch_round_trips_and_rejects_non_booleans(self):
+        off = Settings(updates=UpdateSource(check_on_launch=False))
+        restored, problems = read_document(write_document(off), Settings())
+        self.assertEqual((), problems)
+        self.assertFalse(restored.updates.check_on_launch)
+
+        document = write_document(Settings())
+        document["updates"]["check_on_launch"] = "no"
+        restored, problems = read_document(document, Settings())
+        self.assertTrue(restored.updates.check_on_launch)
+        self.assertTrue(any("check_on_launch" in p for p in problems))
+
+    def test_bad_bundle_prefix_is_rejected_and_keeps_current(self):
+        document = write_document(FULL)
+        document["scaffold"]["bundle_prefix"] = "Not Valid!"
+        restored, problems = read_document(document, FULL)
+        self.assertEqual(FULL.bundle_prefix, restored.bundle_prefix)
+        self.assertTrue(any("bundle_prefix" in p for p in problems))
+
+    def test_bad_update_repository_and_api_base_are_rejected(self):
+        document = write_document(FULL)
+        document["updates"]["repository"] = "just-one-segment"
+        document["updates"]["api_base"] = "ftp://example.com"
+        restored, problems = read_document(document, FULL)
+        self.assertEqual(FULL.updates.repository, restored.updates.repository)
+        self.assertEqual(FULL.updates.api_base, restored.updates.api_base)
+        self.assertTrue(any("updates.repository" in p for p in problems))
+        self.assertTrue(any("updates.api_base" in p for p in problems))
+
+    def test_foreign_os_default_asset_pattern_normalizes_to_current_os(self):
+        foreign = (
+            MACOS_ARM64_ASSET_PATTERN
+            if DEFAULT_ASSET_PATTERN == WINDOWS_ASSET_PATTERN
+            else WINDOWS_ASSET_PATTERN
+        )
+        document = write_document(Settings())
+        document["updates"]["asset_pattern"] = foreign
+        restored, problems = read_document(document, Settings())
+        self.assertEqual((), problems)
+        self.assertEqual(DEFAULT_ASSET_PATTERN, restored.updates.asset_pattern)
 
 
 class ThroughARealFile(unittest.TestCase):

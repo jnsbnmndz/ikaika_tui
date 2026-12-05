@@ -86,11 +86,11 @@ class BuilderCapability(Capability):
                 label="Save to",
                 kind=OptionKind.CHOICE,
                 choices=tuple(scope.value for scope in self._config.scopes()),
-                default=ConfigScope.USER.value,
+                default=self._config.active_scope(ConfigScope.USER).value,
+                allow_blank=False,
                 help=(
-                    "Everything the page edits is written to this one file. user is "
-                    "usually right for how the interface looks; project is where a "
-                    "team's template and script sources belong."
+                    "Everything the page edits is written to this one file. "
+                    "Defaults to whichever settings file is currently active."
                 ),
             ),
             Option(
@@ -120,7 +120,8 @@ class BuilderCapability(Capability):
         `ProjectFinalizer`, and a builder that wrote a manifest into a directory
         nobody scaffolded would be deciding that it is one.
         """
-        found = naming.manifest_in(naming.project_root())
+        root = self._config.driven_root() or naming.project_root()
+        found = naming.manifest_in(root)
         if found is None:
             return (None, {}, ())
         try:
@@ -172,14 +173,19 @@ class BuilderCapability(Capability):
 
         self._console.write(f"Writing {self._config.location(scope)}...")
         path = self._config.save(server.settings, scope)
+        active = self._config.active_location()
+        if active is not None and active != path:
+            self._console.write(
+                f"Note: {active} still takes precedence over {path}."
+            )
         if found is not None and server.commands != declared:
             self._write_commands(found, document, server.commands)
         self._console.write(NEXT_TIME)
         return (f"Saved to {path}", True)
 
-    @staticmethod
-    def _scope(values: OptionValues) -> ConfigScope:
+    def _scope(self, values: OptionValues) -> ConfigScope:
         chosen = str(values.get(SCOPE_KEY, "")).strip()
+        fallback = self._config.active_scope(ConfigScope.USER)
         return next(
-            (scope for scope in ConfigScope if scope.value == chosen), ConfigScope.USER
+            (scope for scope in ConfigScope if scope.value == chosen), fallback
         )

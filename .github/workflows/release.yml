@@ -1,6 +1,6 @@
-# Builds, and on request tags and publishes. Every step calls script.ps1 rather than
-# restating it in YAML, so there is one answer to what a release is and it can be
-# rehearsed locally.
+# Builds, and on request tags and publishes. Every step calls script.ps1 (Windows) or
+# script.sh (macOS) rather than restating it in YAML, so there is one answer to what a
+# release is and it can be rehearsed locally.
 #
 # `tag` is OFF by default, which makes a default run a rehearsal: the gate, a real signed
 # build, a real installer kept as an artifact, and nothing pushed or published.
@@ -35,7 +35,7 @@ on:
         required: true
         default: false
       installer:
-        description: 'Also wrap the frozen app in the NSIS installer'
+        description: 'Also wrap the frozen app in the platform installer (NSIS on Windows, .pkg + .tar.gz on macOS)'
         type: boolean
         required: true
         default: true
@@ -67,6 +67,10 @@ jobs:
 
     permissions:
       contents: write
+
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+      tag: ${{ steps.bump.outputs.tag }}
 
     steps:
       - name: Refuse an impossible combination
@@ -302,3 +306,97 @@ jobs:
             '',
             'Nothing was committed, tagged, pushed or published. Re-run with **tag** ticked to publish.'
           ) -join "`n" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+  release-macos:
+    needs: [release]
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && needs.release.outputs.tag || '' }}
+          fetch-depth: 0
+
+      - name: Locate the caches
+        id: caches
+        shell: bash
+        run: |
+          source scripts/mac/lib/app-version.sh
+          py="$(resolve_python || true)"
+          pip_dir=""
+          py_ver="unknown"
+          if [ -n "$py" ]; then
+            pip_dir="$("$py" -m pip cache dir 2>/dev/null || true)"
+            py_ver="$("$py" -c 'import sys; sys.stdout.write(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || printf 'unknown')"
+          fi
+          printf 'pip=%s\n' "$pip_dir" >> "$GITHUB_OUTPUT"
+          printf 'python=%s\n' "$py_ver" >> "$GITHUB_OUTPUT"
+          printf 'pyinstaller=%s/Library/Application Support/pyinstaller\n' "$HOME" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the downloads
+        if: ${{ steps.caches.outputs.pip != '' }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.caches.outputs.pip }}
+          key: pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-
+            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
+
+      - name: Cache the PyInstaller build cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.caches.outputs.pyinstaller }}
+          key: pyinstaller-${{ runner.os }}-py${{ steps.caches.outputs.python }}-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          restore-keys: |
+            pyinstaller-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
+
+      - name: Set up the environment
+        shell: bash
+        run: ./script.sh setup-dev-env --build --lint
+
+      - name: Check everything
+        shell: bash
+        run: ./script.sh check-all
+
+      - name: Build the app
+        shell: bash
+        run: ./script.sh build-app ${{ inputs.released && '--released' || '' }} ${{ inputs.clean && '--clean' || '' }} --optimize ${{ inputs.optimize }} ${{ inputs.python && format('--python {0}', inputs.python) || '' }}
+
+      - name: Benchmark startup
+        shell: bash
+        run: ./script.sh benchmark --no-build --levels ${{ inputs.optimize }} --runs 9
+
+      - name: Build the installer
+        if: ${{ inputs.installer }}
+        shell: bash
+        run: ./script.sh build-installer ${{ inputs.released && '--released' || '' }}
+
+      - name: Upload macOS assets to the release
+        if: ${{ inputs.tag && inputs.installer }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          assets=(dist/*-macos-*.pkg dist/*-macos-*.tar.gz)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            printf 'No macOS assets in dist to upload.\n' >&2
+            exit 1
+          fi
+          gh release upload "${{ needs.release.outputs.tag }}" "${assets[@]}" --clobber
+
+      - name: Keep the macOS build from a rehearsal
+        if: ${{ !inputs.tag && inputs.installer }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rehearsal-macos-${{ needs.release.outputs.version }}
+          path: |
+            dist/*-macos-*.pkg
+            dist/*-macos-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14

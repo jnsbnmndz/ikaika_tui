@@ -70,7 +70,7 @@ coordinates, and the domain stays independent of concrete tools. Every interacti
   after them. Line art from `presentation/icons.py` instead, enforced by
   `tests/test_glyphs.py`.
 
-## Interactive lists (experimental, off)
+## Interactive lists
 
 A command's output is dead text, so anything browse-shaped — walking folders, picking from
 results — means re-running it with a different argument each time and holding the last
@@ -79,7 +79,7 @@ was picked, without exiting.
 
 **Two things must both say yes**, and either alone changes nothing:
 
-1. `interactive_lists` in **[09] Advanced**, off by default.
+1. `interactive_lists` in **[09] Advanced**, on by default (set to off to opt out).
 2. `"interactive": true` on that command in its `dti.script.json`.
 
 With both, the child gets `DTI_INTERACTIVE=1` and an stdin pipe. It may then print:
@@ -123,11 +123,11 @@ away part-way through reading it is worse than never offering to answer it.
 waits**. Never row zero: silently picking the first one is how somebody loses what they
 meant to keep.
 
-This is a **third** switch, `timed_prompts`, also in **[09] Advanced** and also off. With it
-off — or on an older toolbox, or in a plain terminal — the list renders and waits exactly as
-it does now, and the extra fields are dropped before the screen ever sees them. A command is
-never told whether its countdown is live, so nothing can be written to depend on one
-(`docs/decisions/0005`).
+This is a **third** switch, `timed_prompts`, also in **[09] Advanced** and on by default.
+With it off — or on an older toolbox, or in a plain terminal — the list renders and waits
+exactly as it does now, and the extra fields are dropped before the screen ever sees them.
+A command is never told whether its countdown is live, so nothing can be written to depend
+on one (`docs/decisions/0005`).
 
 ### A command that is a place rather than a run
 
@@ -142,7 +142,7 @@ toolbox opens a **two-pane browser** instead of the configuration form and the t
 
 Breadcrumb across the top, tree on the left, a table on the right whose columns the command
 declares, an action bar showing only what is available right now, and a status line. No
-terminal pane, no Run button. A **fourth** switch, `browser_view` in **[09] Advanced**, off
+terminal pane, no Run button. A **fourth** switch, `browser_view` in **[09] Advanced**, on
 by default, and the manifest has to say `"view": "browser"` as well.
 
 The command owns all of it. The toolbox fetches nothing and knows nothing about what is
@@ -330,6 +330,17 @@ a release is.
 .\script.ps1 build-installer -Sign        # wrap it in NSIS
 ```
 
+On macOS, `./script.sh` mirrors the same entry point (`docs/decisions/0008`):
+
+```sh
+./script.sh                               # commands are discovered from scripts/mac/
+./script.sh setup-dev-env                 # one-shot setup: uv, .venv, ruff, PyInstaller, pre-push hook
+./script.sh check-all                     # the macOS gate; --install-hook for pre-push
+./script.sh build-app                     # freeze and ad-hoc sign (--sign for Developer ID)
+./script.sh benchmark                     # time startup across bytecode levels
+./script.sh build-installer               # per-user .pkg + portable .tar.gz
+```
+
 ### The build number comes from the tags
 
 It rises **globally**, across version names: `1.1.9+7` is followed by `1.2.0+8`, never
@@ -440,6 +451,11 @@ truncates *silently* at it — writing that back is the well-known way an instal
 somebody's PATH, and this machine's was already past the limit. `scripts/lib/path-entry.ps1`
 does it through .NET, User scope only.
 
+On macOS, `./script.sh build-installer` produces a per-user `.pkg` (`enable_currentUserHome`)
+and a portable `.tar.gz` — installing under `~/Library/Application Support/dti` (or
+`dti-debug`) with a symlink in `~/.local/bin` and a fenced PATH block in `~/.zprofile`,
+requiring no administrator prompt and preserving release/debug isolation (`docs/decisions/0008`).
+
 ### Updating itself
 
 The app asks the release feed once at launch and says nothing unless the answer is useful.
@@ -447,9 +463,12 @@ If there is a newer build it downloads the installer and the header grows a badg
 `▲ 0.0.2+4 ready · Ctrl+U`. Pressing it asks once, shows what it is doing, closes the
 toolbox and hands over.
 
-The handover is the whole feature. The installer runs the old uninstaller and then
-`RMDir /r` over the directory holding the running `dti.exe`, which Windows will not delete.
-So it is started by a **third** process that waits for this one to exit:
+The handover is the whole feature. On Windows, the installer runs the old uninstaller and
+then `RMDir /r` over the directory holding the running `dti.exe`; on macOS, `preinstall`
+replaces the bundle directory under `~/Library/Application Support`. So on both platforms
+it is started by a **third** process that waits for this one to exit (`WindowsHandover` via
+Windows PowerShell 5.1 on Windows; `MacOSHandover` via detached `/bin/sh` running
+`installer -pkg ... -target CurrentUserHomeDirectory` or extracting `.tar.gz` on macOS):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File <script> -WaitPid <pid> -Installer <path>

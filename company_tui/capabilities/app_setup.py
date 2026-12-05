@@ -74,6 +74,7 @@ class AppSetupCapability(Capability):
                 kind=OptionKind.CHOICE,
                 choices=(EXPORT, IMPORT),
                 default=EXPORT,
+                allow_blank=False,
                 help="export: write this configuration out · import: read one in.",
             ),
             Option(
@@ -88,14 +89,16 @@ class AppSetupCapability(Capability):
                 label="Import into",
                 kind=OptionKind.CHOICE,
                 choices=tuple(scope.value for scope in self._config.scopes()),
-                default=ConfigScope.PROJECT.value,
-                help="Ignored when exporting. project: beside this repository.",
+                default=self._config.active_scope(ConfigScope.PROJECT).value,
+                allow_blank=False,
+                help="Ignored when exporting. Defaults to whichever settings file is active.",
             ),
             Option(
                 key=OVERWRITE_KEY,
                 label="Overwrite the file",
                 kind=OptionKind.BOOLEAN,
                 default=False,
+                transient=True,
                 help="Exporting refuses to replace an existing file without this.",
             ),
             Option(
@@ -193,6 +196,11 @@ class AppSetupCapability(Capability):
         scope = self._scope(values)
         self._console.write(f"Writing {self._config.location(scope)}...")
         written = self._config.save(settings, scope)
+        active = self._config.active_location()
+        if active is not None and active != written:
+            self._console.write(
+                f"Note: {active} still takes precedence over {written}."
+            )
 
         if problems:
             return (
@@ -201,10 +209,10 @@ class AppSetupCapability(Capability):
             )
         return (f"Imported {path} into {written}", True)
 
-    @staticmethod
-    def _scope(values: OptionValues) -> ConfigScope:
+    def _scope(self, values: OptionValues) -> ConfigScope:
         chosen = str(values.get(SCOPE_KEY, "")).strip()
+        fallback = self._config.active_scope(ConfigScope.PROJECT)
         return next(
             (scope for scope in ConfigScope if scope.value == chosen),
-            ConfigScope.PROJECT,
+            fallback,
         )

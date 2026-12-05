@@ -1,10 +1,12 @@
 """Where updates come from, and whether the one on offer is newer."""
 
+import platform
 import re
+import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from pathlib import Path, PurePath
+from pathlib import Path, PurePosixPath
 
 from company_tui.domain import naming
 
@@ -15,7 +17,65 @@ DEFAULT_REPOSITORY = "jnsbnmndz/ikaika_tui"
 """Where this build's own releases are published."""
 
 DEFAULT_API_BASE = "https://api.github.com"
-DEFAULT_ASSET_PATTERN = "*-setup*.exe"
+
+WINDOWS_ASSET_PATTERN = "*-setup*.exe"
+MACOS_ARM64_ASSET_PATTERN = "*-macos-arm64*.pkg"
+MACOS_X86_64_ASSET_PATTERN = "*-macos-x86_64*.pkg"
+MACOS_ASSET_PATTERN = "*-macos*.pkg"
+KNOWN_DEFAULT_ASSET_PATTERNS: frozenset[str] = frozenset(
+    {
+        WINDOWS_ASSET_PATTERN,
+        MACOS_ARM64_ASSET_PATTERN,
+        MACOS_X86_64_ASSET_PATTERN,
+        MACOS_ASSET_PATTERN,
+    }
+)
+
+WINDOWS_INSTALLER_SUFFIXES: tuple[str, ...] = (".exe",)
+MACOS_INSTALLER_SUFFIXES: tuple[str, ...] = (".pkg", ".tar.gz", ".tgz")
+
+
+def default_asset_pattern(
+    platform_name: str | None = None, machine: str | None = None
+) -> str:
+    """The release asset glob for this OS and CPU architecture."""
+    target = sys.platform if platform_name is None else platform_name
+    if target == "darwin":
+        arch = (platform.machine() if machine is None else machine).lower()
+        if arch in ("arm64", "aarch64"):
+            return MACOS_ARM64_ASSET_PATTERN
+        if arch in ("x86_64", "amd64"):
+            return MACOS_X86_64_ASSET_PATTERN
+        return MACOS_ASSET_PATTERN
+    return WINDOWS_ASSET_PATTERN
+
+
+def installer_suffixes(platform_name: str | None = None) -> tuple[str, ...]:
+    """File extensions accepted as local installers on this platform."""
+    target = sys.platform if platform_name is None else platform_name
+    if target == "darwin":
+        return MACOS_INSTALLER_SUFFIXES
+    return WINDOWS_INSTALLER_SUFFIXES
+
+
+def is_installer_file(name: str, platform_name: str | None = None) -> bool:
+    """Whether `name` ends with a setup suffix accepted on this platform."""
+    lowered = name.lower()
+    return any(lowered.endswith(suffix) for suffix in installer_suffixes(platform_name))
+
+
+def default_installer_filename(
+    tag: str = "", platform_name: str | None = None
+) -> str:
+    """Fallback filename when a release asset carried no name of its own."""
+    prefix = tag or "update"
+    target = sys.platform if platform_name is None else platform_name
+    if target == "darwin":
+        return f"{prefix}-macos.pkg"
+    return f"{prefix}-setup.exe"
+
+
+DEFAULT_ASSET_PATTERN = default_asset_pattern()
 
 CHANNEL_OFFICIAL = "official"
 CHANNEL_PRERELEASE = "prerelease"
@@ -42,7 +102,7 @@ DEBUG_SUFFIX = "-debug"
 
 def build_kind(command: str) -> str:
     """Which line the running build belongs to, from the name it runs under."""
-    stem = PurePath(command).stem.lower() if command else ""
+    stem = PurePosixPath(command.replace("\\", "/")).stem.lower() if command else ""
     if not stem:
         return BUILD_UNKNOWN
     return BUILD_DEBUG if stem.endswith(DEBUG_SUFFIX) else BUILD_RELEASE

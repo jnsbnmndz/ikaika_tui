@@ -536,7 +536,9 @@ class AssetNames(unittest.TestCase):
         self.assertEqual("dti.exe", _safe_name("..\\..\\dti.exe"))
 
     def test_an_empty_name_still_produces_a_filename(self):
-        self.assertEqual("update-setup.exe", _safe_name("   "))
+        from company_tui.domain.updates import default_installer_filename
+
+        self.assertEqual(default_installer_filename(), _safe_name("   "))
 
     def test_an_ordinary_name_is_untouched(self):
         self.assertEqual("dti-0.0.2-setup.exe", _safe_name("dti-0.0.2-setup.exe"))

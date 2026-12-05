@@ -15,15 +15,16 @@ from company_tui.presentation.screens import DialogScreen
 class DirectoryOnlyTree(DirectoryTree):
     """What can be chosen, and none of what tooling leaves lying around."""
 
-    def __init__(self, *args, show_files: bool = False, **kwargs) -> None:
+    def __init__(self, *args, show_files: bool = False, show_hidden: bool = False, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.show_files = show_files
+        self.show_hidden = show_hidden
 
     def filter_paths(self, paths: Iterable[Path]) -> Iterable[Path]:
         keep = []
         for path in paths:
             try:
-                if path.name.startswith("."):
+                if not self.show_hidden and path.name.startswith("."):
                     continue
                 if path.is_dir() or self.show_files:
                     keep.append(path)
@@ -36,6 +37,7 @@ class PathScreen(DialogScreen[str | None]):
     BINDINGS = [
         ("escape", "cancel", "Cancel"),
         ("backspace", "go_up", "Up"),
+        ("full_stop", "toggle_hidden", "Hidden"),
     ]
 
     DEFAULT_CSS = """
@@ -143,6 +145,7 @@ class PathScreen(DialogScreen[str | None]):
             with Horizontal(classes="dialog--actions"):
                 with Horizontal(classes="dialog--escape"):
                     yield KeyHint("Esc", "Go back", dim=True)
+                yield Button("Hidden", id="hidden", flat=True)
                 yield Button("Up", id="up", flat=True)
                 yield Button("Select", id="select", variant="primary", flat=True)
 
@@ -170,6 +173,14 @@ class PathScreen(DialogScreen[str | None]):
     ) -> None:
         self._set_current(Path(event.path))
 
+    def on_directory_tree_file_selected(
+        self, event: DirectoryTree.FileSelected
+    ) -> None:
+        if not self._files:
+            return
+        self._set_current(Path(event.path))
+        self.dismiss(self._display(self._current))
+
     def on_click(self, event: events.Click) -> None:
         """A click on a history row moves the tree to it."""
         target = getattr(event, "widget", None)
@@ -186,6 +197,14 @@ class PathScreen(DialogScreen[str | None]):
             self.dismiss(self._display(self._current))
         elif event.button.id == "up":
             self.action_go_up()
+        elif event.button.id == "hidden":
+            self.action_toggle_hidden()
+
+    def action_toggle_hidden(self) -> None:
+        tree = self.query_one(DirectoryOnlyTree)
+        tree.show_hidden = not tree.show_hidden
+        tree.reload()
+        tree.focus()
 
     def action_go_up(self) -> None:
         tree = self.query_one(DirectoryTree)

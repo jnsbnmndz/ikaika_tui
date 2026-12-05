@@ -594,3 +594,54 @@ path. Never leave `stdin` unsaid in a program that owns a terminal: the default 
 opposite of what it reads like. A command that legitimately wants input gets a pipe and a
 protocol, which here is what a `ListView` already is. And test it by **what the child can
 read**, not by what the launch code looks like.
+
+---
+
+## 13. Settings forms, state preservation, and macOS packaging
+
+### 13.1 Building a fresh `Settings(...)` on save wipes everything that form does not edit
+
+`SettingsCapability._save()` constructed a fresh `Settings(...)` with only scaffold and
+pack fields, dropping `updates`, `layout`, and `[experimental]` back to defaults;
+`AdvancedCapability._save()` likewise omitted `layout`, and `SettingsCapability` dropped
+any template/script stack key not currently registered in `TemplatePackRegistry`.
+
+**Rule.** Every capability that saves `Settings` starts from `current = self._config.settings()`,
+merges changes onto `current` via `dataclasses.replace(current, ...)`, and merges per-pack
+mappings instead of replacing them wholesale.
+
+### 13.2 Blanking `OptionKind.CHOICE` breaks mandatory settings dropdowns
+
+`RunSession.load()` intentionally blanks `OptionKind.CHOICE` so script-action CLI flags
+stay omitted unless explicitly picked (`tests/test_form_parity.py`). Applied blindly to
+settings forms (`Save to`, `Channel`, `Action`), every dropdown opened blank — and saving
+`Advanced` without re-picking `Channel` passed `""` into `_channel_named`, silently
+resetting `any` or `prerelease` back to `official`.
+
+**Rule.** Mandatory settings choices declare `allow_blank=False` on `Option` (honored by
+both `RunSession.load` and `RunScreen`'s `Select`), and `_channel_named` falls back to the
+current channel rather than a hardcoded constant.
+
+### 13.3 `FieldToggle` must read `session.values`, and re-running a settings panel must refresh it
+
+`RunScreen` initialized `FieldToggle(value=bool(option.default))`, ignoring
+`session.values[option.key]`, so switching tabs or re-opening a form painted the checkbox
+wrong even when the session held the updated answer. On "Run again", `open_run_panel` also
+discarded freshly built options — keeping stale `Reading now` paths and leaving one-shot
+checkboxes (`Reset these to defaults`, `Re-clone scripts`, `Overwrite`) ticked.
+
+**Rule.** `FieldToggle` initializes from `session.values.get(option.key, option.default)`.
+One-shot toggles declare `transient=True`, and re-opening an existing session runs
+`RunSession.refresh_options()` and rebuilds the form when option metadata or defaults
+changed.
+
+### 13.4 macOS freezes need POSIX `--add-data`, ad-hoc signing, and `CurrentUserHomeDirectory`
+
+PyInstaller's `--add-data` uses `:` on macOS (passing `;` silently breaks `VERSION`
+bundling). On Apple Silicon, unsigned `arm64` Mach-O binaries are terminated by the kernel
+with `SIGKILL`, so `build-app.sh` always ad-hoc signs every Mach-O binary (`codesign -s -`)
+when no Developer ID is configured. Per-user `.pkg` installers require
+`enable_currentUserHome="true"` in `distribution.xml`, `-target CurrentUserHomeDirectory`
+in `MacOSHandover`, and `preinstall` removal of the old directory so stale `_internal/`
+files never survive an upgrade.
+

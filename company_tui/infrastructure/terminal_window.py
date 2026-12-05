@@ -14,8 +14,11 @@ is the thing that may already be gone.
 
 import ctypes
 import os
+import shutil
+import subprocess
 import sys
 from collections.abc import Callable
+from typing import Any
 
 Writer = Callable[[str], None]
 """How to reach the terminal."""
@@ -74,8 +77,39 @@ def _set_console_mode(stream: object, mode: int) -> bool:
         return False
 
 
-def console_modes() -> tuple[int | None, int | None]:
+def _posix_mode(stream: object) -> list[Any] | None:
+    """The POSIX termios attributes of a tty stream, or `None`."""
+    if os.name == "nt" or stream is None:
+        return None
+    try:
+        if not stream.isatty():  # type: ignore[union-attr]
+            return None
+        import termios
+
+        return termios.tcgetattr(stream.fileno())  # type: ignore[union-attr]
+    except (AttributeError, ImportError, OSError, ValueError):
+        return None
+
+
+def _restore_posix_mode(stream: object, attrs: list[Any]) -> bool:
+    """Put saved POSIX termios attributes back onto a tty stream."""
+    if os.name == "nt" or stream is None:
+        return False
+    try:
+        if not stream.isatty():  # type: ignore[union-attr]
+            return False
+        import termios
+
+        termios.tcsetattr(stream.fileno(), termios.TCSADRAIN, attrs)  # type: ignore[union-attr]
+        return True
+    except (AttributeError, ImportError, OSError, ValueError):
+        return False
+
+
+def console_modes() -> tuple[Any, Any]:
     """The console's own modes, read before anything has changed them."""
+    if os.name != "nt":
+        return (_posix_mode(sys.__stdin__), None)
     return (_console_mode(sys.__stdin__), _console_mode(sys.__stdout__))
 
 
@@ -100,7 +134,7 @@ def restore_terminal_interaction(write: Writer) -> bool:
     return restored
 
 
-def release_terminal(modes: tuple[int | None, int | None] = (None, None)) -> bool:
+def release_terminal(modes: tuple[Any, Any] = (None, None)) -> bool:
     """Stop the terminal reporting at us, and give the console its modes back.
 
     Safe to call after a clean exit as well: every sequence written here is an
@@ -117,8 +151,32 @@ def release_terminal(modes: tuple[int | None, int | None] = (None, None)) -> boo
         written = False
 
     held_in, held_out = modes
-    if held_in is not None:
+    if isinstance(held_in, list):
+        _restore_posix_mode(sys.__stdin__, held_in)
+    elif held_in is not None:
         _set_console_mode(sys.__stdin__, held_in)
     if held_out is not None:
         _set_console_mode(sys.__stdout__, held_out)
     return written
+
+
+def copy_to_system_clipboard(text: str) -> bool:
+    """Write `text` via `pbcopy` on macOS, where Apple Terminal ignores OSC 52."""
+    if sys.platform != "darwin" or not text:
+        return False
+    pbcopy = shutil.which("pbcopy")
+    if pbcopy is None:
+        return False
+    try:
+        finished = subprocess.run(
+            (pbcopy,),
+            input=text,
+            text=True,
+            capture_output=True,
+            check=False,
+            shell=False,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return finished.returncode == 0

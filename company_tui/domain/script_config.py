@@ -422,10 +422,18 @@ def action_options(action: ScriptAction, project_root: str = ".") -> tuple[Optio
     return tuple(options)
 
 
+def _launcher_prefix(action: ScriptAction) -> str:
+    """The launcher spelling matching what the manifest runs."""
+    first = action.after_success[0] if action.after_success else ""
+    if "script.sh" in first:
+        return "./script.sh"
+    return f".{chr(92)}script.ps1"
+
+
 def command_preview(action: ScriptAction, values: Mapping[str, OptionValue]) -> str:
     """What the run will actually be, in the words somebody could type instead."""
     name = f"{action.section}/{action.key}" if action.key else action.section
-    parts = [f".{chr(92)}script.ps1 {name}"]
+    parts = [f"{_launcher_prefix(action)} {name}"]
     for argument in action.arguments:
         value = values.get(argument.flag, "")
         if argument.kind == BOOLEAN:

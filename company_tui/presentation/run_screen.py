@@ -23,6 +23,7 @@ from company_tui.domain.options import (
     RefreshOutcome,
     missing_required,
 )
+from company_tui.infrastructure.terminal_window import copy_to_system_clipboard
 from company_tui.presentation.branding import TOGGLE_ON
 from company_tui.presentation.chrome import AppFooter, AppFrame, AppHeader, KeyHint
 from company_tui.presentation.icons import TERMINAL_ART
@@ -199,6 +200,8 @@ class RunScreen(Screen[None]):
         ("ctrl+w", "close_session", "Close run"),
         ("ctrl+pageup", "previous_session", "Previous run"),
         ("ctrl+pagedown", "next_session", "Next run"),
+        ("alt+left", "previous_session", "Previous run"),
+        ("alt+right", "next_session", "Next run"),
         ("f2", "rename_session", "Rename run"),
     ]
 
@@ -879,7 +882,10 @@ class RunScreen(Screen[None]):
             if option.kind is OptionKind.BOOLEAN:
                 widgets.append(
                     Horizontal(
-                        FieldToggle(value=bool(option.default), id=widget_id),
+                        FieldToggle(
+                            value=bool(self._session.values.get(option.key, option.default)),
+                            id=widget_id,
+                        ),
                         Static(option.label, classes="field--toggle-label"),
                         classes="field--toggle",
                     )
@@ -913,10 +919,16 @@ class RunScreen(Screen[None]):
                 )
             elif option.kind is OptionKind.CHOICE and option.choices:
                 stored = str(self._session.values.get(option.key, ""))
+                if not option.allow_blank and stored not in option.choices:
+                    stored = (
+                        str(option.default)
+                        if str(option.default) in option.choices
+                        else option.choices[0]
+                    )
                 chooser = Select(
                     [(choice, choice) for choice in option.choices],
                     value=stored if stored in option.choices else Select.NULL,
-                    allow_blank=True,
+                    allow_blank=option.allow_blank,
                     prompt=f"(default: {option.default})" if option.default else "",
                     id=widget_id,
                 )
@@ -1177,9 +1189,12 @@ class RunScreen(Screen[None]):
         return max(0, size.height - CHROME_ROWS)
 
 
-    def show(self, session: RunSession) -> None:
+    def show(self, session: RunSession, rebuild: bool = False) -> None:
         """Render another session here, form, log and all."""
         if session is self._session:
+            if rebuild and self._composed:
+                self._swap_form()
+                return
             self.render_state()
             return
         self._session.watch(None, None)
@@ -1406,6 +1421,7 @@ class RunScreen(Screen[None]):
         if not transcript:
             return
         self.app.copy_to_clipboard(transcript)
+        copy_to_system_clipboard(transcript)
         self._say_copied()
 
     def _say_copied(self) -> None:

@@ -1,5 +1,6 @@
 """Settings that belong to the company rather than to the code."""
 
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -14,6 +15,13 @@ DEFAULT_BUNDLE_PREFIX = naming.BUNDLE_PREFIX
 DEFAULT_WORKSPACE_ROOT = "."
 DEFAULT_SCRIPTS_ROOT = f"~/{naming.STORE_DIR_NAME}/scripts"
 """Where cloned script repositories are kept, for every project on this machine."""
+
+BUNDLE_PREFIX_SHAPE = re.compile(r"^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$")
+
+
+def is_bundle_prefix(value: str) -> bool:
+    """Whether `value` is a reverse-DNS bundle prefix such as `com.dti`."""
+    return bool(BUNDLE_PREFIX_SHAPE.match(value.strip()))
 
 class ConfigScope(Enum):
     """Which settings file an edit belongs in.
@@ -61,14 +69,14 @@ class Settings:
     script_checks: Mapping[str, bool] = field(default_factory=dict)
     """Whether each stack's installed scripts are compared against the remote."""
 
-    interactive_lists: bool = False
-    """Whether a command may hand the toolbox rows to render. Off, and experimental."""
+    interactive_lists: bool = True
+    """Whether a command may hand the toolbox rows to render. On by default."""
 
-    timed_prompts: bool = False
-    """Whether a listing may count down to its own answer. Off, and experimental."""
+    timed_prompts: bool = True
+    """Whether a listing may count down to its own answer. On by default."""
 
-    browser_view: bool = False
-    """Whether an action may open the browser instead of a form. Off, and experimental."""
+    browser_view: bool = True
+    """Whether an action may open the browser instead of a form. On by default."""
 
     layout: Layout = field(default_factory=Layout)
     """Colours, window size and the menu grid. Every default is what the code held."""
@@ -108,32 +116,28 @@ class ConfigPort(ABC):
         """Whether a command may render rows. Half the gate; the other half is the
         command's own declaration, so this alone changes nothing.
 
-        Concrete, and false. An experiment that is off unless something says
-        otherwise cannot be turned on by a port that forgot to answer, and an
-        implementation written before it existed keeps working unchanged.
+        Concrete and true by default so every command declaring `"interactive": true`
+        works out of the box unless the user explicitly opts out.
         """
-        return False
+        return True
 
     def timed_prompts(self) -> bool:
         """Whether a listing carrying a `timeout` and a `default` may run the
         countdown. Off, the fields are dropped before the list is drawn and it
-        waits exactly as it does now.
+        waits indefinitely.
 
-        Concrete and false for the same reason `interactive_lists` is: an
-        experiment nothing has turned on must not be turned on by a port that
-        forgot to answer.
+        Concrete and true by default unless the user explicitly opts out.
         """
-        return False
+        return True
 
     def browser_view(self) -> bool:
         """Whether an action declaring `"view": "browser"` gets the two-pane browser
         instead of a configuration form and a terminal. Off, it runs as an ordinary
         script and its `@dti:` lines are pick-lists or text.
 
-        Concrete and false, for the same reason the other two are: an experiment
-        nothing turned on must not be turned on by a port that forgot to answer.
+        Concrete and true by default unless the user explicitly opts out.
         """
-        return False
+        return True
 
     def scopes(self) -> tuple[ConfigScope, ...]:
         """The files that mean something here, for a form to offer.
@@ -143,6 +147,19 @@ class ConfigPort(ABC):
         driven.
         """
         return (ConfigScope.PROJECT, ConfigScope.USER)
+
+    def driven_root(self) -> Path | None:
+        """The directory being driven when settings follow another project, or `None`."""
+        return None
+
+    def active_scope(self, fallback: ConfigScope = ConfigScope.PROJECT) -> ConfigScope:
+        """The scope currently being read, or `fallback` when using built-in defaults."""
+        active = self.active_location()
+        if active is not None:
+            for scope in self.scopes():
+                if self.location(scope) == active:
+                    return scope
+        return fallback
 
     def follow(self, root: Path | None) -> None:  # noqa: B027 - inert on purpose
         """Take this directory as the project being worked on, for settings too.

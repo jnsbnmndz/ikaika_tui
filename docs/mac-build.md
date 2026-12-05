@@ -2,7 +2,7 @@
 
 > **Scope:** Planning and engineering specification for (1) fixing defects found in the current settings and form pipeline, (2) promoting all Advanced/experimental features to enabled-by-default, and (3) building, packaging, signing, self-updating, and releasing DTI natively on macOS.
 >
-> **Status:** Draft plan — no source files modified yet. Follow `CLAUDE.md`, `docs/decisions/`, and `docs/pitfalls.md` when executing each phase.
+> **Status:** Implemented (Phases 1–4 complete on `feat/mac-build`, recorded in `docs/decisions/0008-macos-build-and-packaging.md` and `docs/pitfalls.md` 13).
 
 ---
 

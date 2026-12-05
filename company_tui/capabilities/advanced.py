@@ -1,5 +1,7 @@
 """The settings most people should never need to change."""
 
+from dataclasses import replace
+
 from company_tui.domain.capability import CANCELLED, Capability, CapabilityInfo
 from company_tui.domain.config import ConfigPort, ConfigScope, Settings
 from company_tui.domain.options import Option, OptionKind, OptionValues
@@ -21,6 +23,7 @@ REPOSITORY_KEY = "repository"
 API_BASE_KEY = "api_base"
 CHANNEL_KEY = "channel"
 ASSET_KEY = "asset_pattern"
+CHECK_ON_LAUNCH_KEY = "check_on_launch"
 RESET_KEY = "reset"
 INTERACTIVE_KEY = "interactive_lists"
 TIMED_KEY = "timed_prompts"
@@ -71,10 +74,11 @@ class AdvancedCapability(Capability):
                 label="Save to",
                 kind=OptionKind.CHOICE,
                 choices=tuple(scope.value for scope in self._config.scopes()),
-                default=ConfigScope.USER.value,
+                default=self._config.active_scope(ConfigScope.USER).value,
+                allow_blank=False,
                 help=(
-                    "user is usually right here: which build you run is a "
-                    "property of this machine, not of the repository."
+                    "Defaults to whichever settings file is currently active. "
+                    "user is usually right on a machine with no project file."
                 ),
             ),
             Option(
@@ -103,6 +107,7 @@ class AdvancedCapability(Capability):
                 kind=OptionKind.CHOICE,
                 choices=tuple(CHANNEL_LABELS[name] for name in CHANNELS),
                 default=CHANNEL_LABELS[source.channel],
+                allow_blank=False,
                 help=(
                     "Debug builds are published as prereleases. An installed "
                     "build only ever takes updates from its own line - a debug "
@@ -120,6 +125,16 @@ class AdvancedCapability(Capability):
                 help=f"Which asset of a release is the installer. Default {DEFAULT_ASSET_PATTERN}.",
             ),
             Option(
+                key=CHECK_ON_LAUNCH_KEY,
+                label="Check for updates on launch",
+                kind=OptionKind.BOOLEAN,
+                default=source.check_on_launch,
+                help=(
+                    "Ask the release feed once at startup and show a badge in the "
+                    "header when a newer build is downloaded and ready."
+                ),
+            ),
+            Option(
                 key="releases_url",
                 label="Would ask",
                 kind=OptionKind.INFO,
@@ -127,40 +142,35 @@ class AdvancedCapability(Capability):
             ),
             Option(
                 key=INTERACTIVE_KEY,
-                label="Interactive lists (experimental)",
+                label="Interactive lists",
                 kind=OptionKind.BOOLEAN,
                 default=settings.interactive_lists,
                 help=(
-                    "Lets a command hand over a list of rows and be told which one "
-                    "was picked, instead of you re-running it with a different "
-                    "argument each time. The command has to declare "
-                    "'interactive': true as well, so this on its own changes "
-                    "nothing. Off, everything runs exactly as it does now."
+                    "On by default. Lets a command hand over a list of rows and be told "
+                    "which one was picked, instead of re-running with a different argument. "
+                    "Commands still opt in with 'interactive': true; off falls back to plain output."
                 ),
             ),
             Option(
                 key=TIMED_KEY,
-                label="Timed prompts (experimental)",
+                label="Timed prompts",
                 kind=OptionKind.BOOLEAN,
                 default=settings.timed_prompts,
                 help=(
-                    "Lets one of those lists count down to an answer the command "
-                    "named - retry or give up, overwrite or skip - for when nobody "
-                    "is at the keyboard. Touching the list stops the countdown for "
-                    "good. Off, a list that offers one still just waits."
+                    "On by default. Lets an interactive list count down to a default "
+                    "answer named by the command when nobody is at the keyboard. "
+                    "Touching the list stops the countdown; off makes timed lists wait."
                 ),
             ),
             Option(
                 key=BROWSER_KEY,
-                label="Browser view (experimental)",
+                label="Browser view",
                 kind=OptionKind.BOOLEAN,
                 default=settings.browser_view,
                 help=(
-                    "Lets a command that says so open as a two-pane browser - a "
-                    "tree, a table and an action bar - instead of a form and a "
-                    "terminal, for the ones that are a place you move around in "
-                    "rather than a run you configure. Off, those commands run as "
-                    "ordinary scripts."
+                    "On by default. Lets a command declaring 'view': 'browser' open as "
+                    "a two-pane browser instead of a form and a terminal. Off, those "
+                    "commands run as ordinary scripts."
                 ),
             ),
             Option(
@@ -168,62 +178,76 @@ class AdvancedCapability(Capability):
                 label="Reset these to defaults",
                 kind=OptionKind.BOOLEAN,
                 default=False,
-                help="Clears the repository and puts everything else back.",
+                transient=True,
+                help="Restores the update source and feature toggles to their built-in defaults.",
             ),
         )
 
     @staticmethod
-    def _channel_named(label: str) -> str:
+    def _channel_named(label: str, fallback: str = CHANNEL_OFFICIAL) -> str:
+        text = label.strip()
+        if not text:
+            return fallback
         for name, shown in CHANNEL_LABELS.items():
-            if shown == label or name == label:
+            if shown == text or name == text:
                 return name
-        return CHANNEL_OFFICIAL
+        return fallback
 
     async def _save(self, values: OptionValues) -> tuple[str, bool]:
         current = self._config.settings()
 
         if values.get(RESET_KEY):
             source = UpdateSource()
-            self._console.write("Reset the update source to its defaults.")
+            interactive_lists = True
+            timed_prompts = True
+            browser_view = True
+            self._console.write("Reset advanced settings to built-in defaults.")
         else:
             source = UpdateSource(
                 repository=str(values.get(REPOSITORY_KEY, "")).strip(),
                 api_base=str(values.get(API_BASE_KEY, "")).strip() or DEFAULT_API_BASE,
-                channel=self._channel_named(str(values.get(CHANNEL_KEY, ""))),
+                channel=self._channel_named(
+                    str(values.get(CHANNEL_KEY, "")), current.updates.channel
+                ),
                 asset_pattern=str(values.get(ASSET_KEY, "")).strip()
                 or DEFAULT_ASSET_PATTERN,
+                check_on_launch=bool(
+                    values.get(CHECK_ON_LAUNCH_KEY, current.updates.check_on_launch)
+                ),
             )
             if source.configured and source.problem:
                 return (f"That is not a usable update source: {source.problem}.", False)
+            interactive_lists = bool(
+                values.get(INTERACTIVE_KEY, current.interactive_lists)
+            )
+            timed_prompts = bool(values.get(TIMED_KEY, current.timed_prompts))
+            browser_view = bool(values.get(BROWSER_KEY, current.browser_view))
 
         scope = self._scope(values)
-        settings = Settings(
-            workspace_root=current.workspace_root,
-            bundle_prefix=current.bundle_prefix,
-            templates=current.templates,
-            scripts_root=current.scripts_root,
-            scripts=current.scripts,
+        settings = replace(
+            current,
             updates=source,
-            script_checks=current.script_checks,
-            interactive_lists=bool(values.get(INTERACTIVE_KEY)),
-            timed_prompts=bool(values.get(TIMED_KEY)),
-            browser_view=bool(values.get(BROWSER_KEY)),
+            interactive_lists=interactive_lists,
+            timed_prompts=timed_prompts,
+            browser_view=browser_view,
         )
 
         self._console.write(f"Writing {self._config.location(scope)}...")
         path = self._config.save(settings, scope)
+        active = self._config.active_location()
+        if active is not None and active != path:
+            self._console.write(
+                f"Note: {active} still takes precedence over {path}."
+            )
 
         self._console.write(
-            "Interactive lists: "
-            + ("on (experimental)" if settings.interactive_lists else "off")
+            "Interactive lists: " + ("on" if settings.interactive_lists else "off")
         )
         self._console.write(
-            "Timed prompts: "
-            + ("on (experimental)" if settings.timed_prompts else "off")
+            "Timed prompts: " + ("on" if settings.timed_prompts else "off")
         )
         self._console.write(
-            "Browser view: "
-            + ("on (experimental)" if settings.browser_view else "off")
+            "Browser view: " + ("on" if settings.browser_view else "off")
         )
         self._console.write(f"Repository: {source.repository or 'not configured'}")
         self._console.write(f"API host: {source.api_base}")
@@ -231,15 +255,18 @@ class AdvancedCapability(Capability):
             f"Channel: {CHANNEL_LABELS.get(source.channel, source.channel)}"
         )
         self._console.write(f"Installer pattern: {source.asset_pattern}")
+        self._console.write(
+            "Check on launch: " + ("on" if source.check_on_launch else "off")
+        )
         if source.configured:
             self._console.write(f"Would ask: {source.releases_url}")
 
         return (f"Saved advanced settings to {path}", True)
 
-    @staticmethod
-    def _scope(values: OptionValues) -> ConfigScope:
+    def _scope(self, values: OptionValues) -> ConfigScope:
         chosen = str(values.get(SCOPE_KEY, "")).strip()
+        fallback = self._config.active_scope(ConfigScope.USER)
         return next(
             (scope for scope in ConfigScope if scope.value == chosen),
-            ConfigScope.USER,
+            fallback,
         )

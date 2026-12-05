@@ -1,9 +1,10 @@
 # Runs the same checks a laptop runs, by running the same file.
 #
-# Every step below is one call into script.ps1. Nothing about what "passing" means is
-# written in this file, because a workflow that lists its own steps is a second answer to
-# that question - and it is the answer nobody can reproduce locally. Add a check by
-# editing scripts/check-all.ps1; this file does not change.
+# Every step below is one call into script.ps1 (Windows) or script.sh (macOS). Nothing
+# about what "passing" means is written in this file, because a workflow that lists its
+# own steps is a second answer to that question - and it is the answer nobody can
+# reproduce locally. Add a check by editing scripts/check-all.ps1 or
+# scripts/mac/check-all.sh; this file does not change.
 #
 # Marketplace actions: actions/checkout only. Everything else is the runner's own
 # chocolatey, its Windows SDK, and pwsh - which is what "the actions just read the pwsh
@@ -68,3 +69,43 @@ jobs:
       - name: Check everything
         shell: pwsh
         run: .\script.ps1 check-all
+
+  check-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Locate the caches
+        id: caches
+        shell: bash
+        run: |
+          source scripts/mac/lib/app-version.sh
+          py="$(resolve_python || true)"
+          pip_dir=""
+          py_ver="unknown"
+          if [ -n "$py" ]; then
+            pip_dir="$("$py" -m pip cache dir 2>/dev/null || true)"
+            py_ver="$("$py" -c 'import sys; sys.stdout.write(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || printf 'unknown')"
+          fi
+          printf 'pip=%s\n' "$pip_dir" >> "$GITHUB_OUTPUT"
+          printf 'python=%s\n' "$py_ver" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the downloads
+        if: ${{ steps.caches.outputs.pip != '' }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.caches.outputs.pip }}
+          key: pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-
+            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
+
+      - name: Set up the environment
+        shell: bash
+        run: ./script.sh setup-dev-env --lint
+
+      - name: Check everything
+        shell: bash
+        run: ./script.sh check-all
