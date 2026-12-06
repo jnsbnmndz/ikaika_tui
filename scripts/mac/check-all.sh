@@ -54,7 +54,7 @@ if [ "$INSTALL_HOOK" -eq 1 ]; then
 #!/bin/sh
 # Installed by scripts/mac/check-all.sh --install-hook.
 # Skip once with: git push --no-verify
-exec "$(git rev-parse --show-toplevel)/script.sh" check-all
+exec bash "$(git rev-parse --show-toplevel)/script.sh" check-all
 EOF
     chmod 755 "$HOOK"
     printf '\n  Installed %s\n\n' "$HOOK"
