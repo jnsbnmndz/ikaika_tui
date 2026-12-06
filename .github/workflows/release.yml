@@ -447,7 +447,10 @@ jobs:
           OFFICIAL: ${{ inputs.released }}
           SIGNED: ${{ inputs.sign }}
         run: |
-          mapfile -t assets < <(find release-assets -type f | sort)
+          assets=()
+          while IFS= read -r file; do
+            [ -n "$file" ] && assets+=("$file")
+          done < <(find release-assets -type f | sort)
           if [ "${#assets[@]}" -eq 0 ]; then
             printf 'No staged installers found to publish.\n' >&2
             exit 1
@@ -463,17 +466,62 @@ jobs:
             win_sign='Unsigned - Windows will report an unknown publisher.'
           fi
 
+          cmd_name='dti-debug'
+          if [ "$OFFICIAL" = "true" ]; then
+            cmd_name='dti'
+          fi
+
+          win_exe=''
+          mac_pkg=''
+          linux_tar=''
+          linux_deb=''
+          for file in "${assets[@]}"; do
+            base="$(basename "$file")"
+            case "$base" in
+              *-setup*.exe) win_exe="$base" ;;
+              *-macos-*.pkg) mac_pkg="$base" ;;
+              *-linux-*.tar.gz) linux_tar="$base" ;;
+              *.deb) linux_deb="$base" ;;
+            esac
+          done
+
+          enc_tag="${TAG//+/%2B}"
+          enc_mac_pkg="${mac_pkg//+/%2B}"
+          enc_linux_tar="${linux_tar//+/%2B}"
+          dl_base="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${enc_tag}"
+
           notes_file="${RUNNER_TEMP}/release-notes.md"
           {
             printf 'Version %s\n\n' "$VERSION_TEXT"
             printf '### Platforms & Installation\n\n'
-            printf -- '- **Windows (`*-setup*.exe`):** %s Per-user install under `%%LOCALAPPDATA%%\\Programs` (no administrator prompt); upgrading removes the previous copy first.\n' "$win_sign"
-            cat <<'EOF'
-          - **macOS Apple Silicon (`*-macos-arm64*.pkg` / `.tar.gz`):** Ad-hoc signed. Per-user `.pkg` installs under `~/Library/Application Support` with a symlink in `~/.local/bin` (no `sudo` via `installer -pkg <file>.pkg -target CurrentUserHomeDirectory`, or double-click in Finder).
-          - **Linux `x86_64` (`*-linux-x86_64*.tar.gz` / `.deb` / `.sha256`):** Built on Ubuntu 22.04 (`glibc 2.35`). Extract `.tar.gz` and run `./install.sh` for a per-user install under `~/.local/share` and `~/.local/bin` (no `sudo`), or install the `.deb` via `dpkg -i`.
 
-          A debug build installs beside the release build as `dti-debug` on all three platforms and shares `~/.dti`.
-          EOF
+            printf '#### Windows\n'
+            printf -- '- Download `%s` — %s Per-user install under `%%LOCALAPPDATA%%\\Programs` (no administrator prompt); upgrading removes the previous copy first.\n\n' "${win_exe:-dti-setup.exe}" "$win_sign"
+
+            printf '#### macOS (Apple Silicon)\n'
+            printf 'Ad-hoc signed. Installing via `curl` avoids macOS browser Gatekeeper quarantine and requires no `sudo`:\n\n'
+            printf '```sh\n'
+            printf 'curl -fL -o /tmp/%s.pkg \\\n' "$cmd_name"
+            printf '  "%s/%s" \\\n' "$dl_base" "$enc_mac_pkg"
+            printf '  && installer -pkg /tmp/%s.pkg -target CurrentUserHomeDirectory \\\n' "$cmd_name"
+            printf '  && rm -f /tmp/%s.pkg\n' "$cmd_name"
+            printf '```\n\n'
+            printf 'Then open a new terminal (or `source ~/.zshrc`) and run `%s`.\n' "$cmd_name"
+            printf '*(If downloaded in a browser instead, clear quarantine first: `xattr -dr com.apple.quarantine ~/Downloads/%s`.)*\n\n' "${mac_pkg:-dti-macos.pkg}"
+
+            printf '#### Linux (`x86_64`, built on Ubuntu 22.04 / `glibc 2.35`)\n'
+            printf 'Per-user install under `~/.local/share` and `~/.local/bin` (no `sudo`):\n\n'
+            printf '```sh\n'
+            printf 'curl -fL -o /tmp/%s.tar.gz \\\n' "$cmd_name"
+            printf '  "%s/%s" \\\n' "$dl_base" "$enc_linux_tar"
+            printf '  && mkdir -p /tmp/%s-install && tar -xzf /tmp/%s.tar.gz -C /tmp/%s-install \\\n' "$cmd_name" "$cmd_name" "$cmd_name"
+            printf '  && /tmp/%s-install/*/install.sh && rm -rf /tmp/%s.tar.gz /tmp/%s-install\n' "$cmd_name" "$cmd_name" "$cmd_name"
+            printf '```\n\n'
+            if [ -n "$linux_deb" ]; then
+              printf 'Or install the `.deb` on Debian/Ubuntu: `sudo dpkg -i %s`.\n\n' "$linux_deb"
+            fi
+
+            printf 'A debug build installs beside the release build as `dti-debug` on all three platforms and shares `~/.dti`.\n'
           } > "$notes_file"
 
           generated="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f "tag_name=${TAG}" --jq '.body' 2>/dev/null || true)"
