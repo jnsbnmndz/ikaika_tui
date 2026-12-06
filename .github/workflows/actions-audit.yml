@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   audit:
-    runs-on: windows-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 10
 
     steps:
@@ -31,4 +31,4 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .\script.ps1 check-actions
+        run: ./script.ps1 check-actions

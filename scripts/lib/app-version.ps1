@@ -10,7 +10,7 @@ $script:VersionPattern = '^(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?$'
 $script:ReleasedSuffix = '-released'
 
 function Get-RepoRoot {
-    return (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+    return (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 }
 
 function Get-VersionFile { return Join-Path (Get-RepoRoot) 'VERSION' }
@@ -129,7 +129,7 @@ function Set-LockVersion([string]$Text) {
         if (-not $found) { continue }
         if ($lines[$i] -match '^\s*version\s*=') {
             $lines[$i] = "version = `"$Text`""
-            [IO.File]::WriteAllLines($lock, $lines, (New-Object Text.UTF8Encoding $false))
+            [IO.File]::WriteAllText($lock, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
             return $lock
         }
         if ($lines[$i] -match '^\s*\[') { break }
@@ -180,7 +180,7 @@ function Set-AppVersion($Version) {
         if (-not $written) {
             throw "No version line under [project] in $pyproject - refusing to guess where it goes."
         }
-        [IO.File]::WriteAllLines($pyproject, $lines, (New-Object Text.UTF8Encoding $false))
+        [IO.File]::WriteAllText($pyproject, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
     }
 
     $written = @($versionFile, $pyproject)

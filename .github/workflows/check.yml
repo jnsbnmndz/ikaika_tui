@@ -6,9 +6,8 @@
 # reproduce locally. Add a check by editing scripts/check-all.ps1,
 # scripts/mac/check-all.sh, or scripts/linux/check-all.sh; this file does not change.
 #
-# Marketplace actions: actions/checkout only. Everything else is the runner's own
-# chocolatey, its Windows SDK, and pwsh - which is what "the actions just read the pwsh
-# scripts" means.
+# Marketplace actions: actions/checkout and actions/cache only. Everything else is the
+# runner's own toolchain and the repo's scripts.
 
 name: check
 
@@ -17,6 +16,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: check-${{ github.ref }}
@@ -34,14 +36,28 @@ jobs:
         id: caches
         shell: pwsh
         run: |
+          $uv = ''
+          try {
+              if (Get-Command uv -ErrorAction SilentlyContinue) {
+                  $answer = & uv cache dir 2>$null
+                  if ($LASTEXITCODE -eq 0 -and $answer) { $uv = "$answer".Trim() }
+              }
+          } catch {
+              $uv = ''
+          }
+
           $pip = ''
           try {
               $answer = & python -m pip cache dir 2>$null
-              if ($LASTEXITCODE -eq 0) { $pip = "$answer".Trim() }
+              if ($LASTEXITCODE -eq 0 -and $answer) { $pip = "$answer".Trim() }
           } catch {
               $pip = ''
           }
-          "pip=$pip" | Out-File $env:GITHUB_OUTPUT -Append
+
+          $paths = @($uv, $pip) | Where-Object { $_ }
+          "paths<<CACHE_PATHS" | Out-File $env:GITHUB_OUTPUT -Append
+          if ($paths.Count) { $paths | Out-File $env:GITHUB_OUTPUT -Append }
+          "CACHE_PATHS" | Out-File $env:GITHUB_OUTPUT -Append
 
           $python = 'unknown'
           try {
@@ -53,14 +69,14 @@ jobs:
           "python=$python" | Out-File $env:GITHUB_OUTPUT -Append
 
       - name: Cache the downloads
-        if: ${{ steps.caches.outputs.pip != '' }}
+        if: ${{ steps.caches.outputs.paths != '' }}
         uses: actions/cache@v6
         with:
-          path: ${{ steps.caches.outputs.pip }}
-          key: pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          path: ${{ steps.caches.outputs.paths }}
+          key: deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-${{ hashFiles('uv.lock', 'pyproject.toml') }}
           restore-keys: |
-            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-
-            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
 
       - name: Set up the environment
         shell: pwsh
@@ -82,6 +98,10 @@ jobs:
         shell: bash
         run: |
           source scripts/mac/lib/app-version.sh
+          uv_dir=""
+          if command -v uv >/dev/null 2>&1; then
+            uv_dir="$(uv cache dir 2>/dev/null || true)"
+          fi
           py="$(resolve_python || true)"
           pip_dir=""
           py_ver="unknown"
@@ -89,18 +109,23 @@ jobs:
             pip_dir="$("$py" -m pip cache dir 2>/dev/null || true)"
             py_ver="$("$py" -c 'import sys; sys.stdout.write(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || printf 'unknown')"
           fi
-          printf 'pip=%s\n' "$pip_dir" >> "$GITHUB_OUTPUT"
-          printf 'python=%s\n' "$py_ver" >> "$GITHUB_OUTPUT"
+          {
+            printf 'paths<<CACHE_PATHS\n'
+            [ -n "$uv_dir" ] && printf '%s\n' "$uv_dir"
+            [ -n "$pip_dir" ] && printf '%s\n' "$pip_dir"
+            printf 'CACHE_PATHS\n'
+            printf 'python=%s\n' "$py_ver"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Cache the downloads
-        if: ${{ steps.caches.outputs.pip != '' }}
+        if: ${{ steps.caches.outputs.paths != '' }}
         uses: actions/cache@v6
         with:
-          path: ${{ steps.caches.outputs.pip }}
-          key: pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          path: ${{ steps.caches.outputs.paths }}
+          key: deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-${{ hashFiles('uv.lock', 'pyproject.toml') }}
           restore-keys: |
-            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-
-            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
 
       - name: Set up the environment
         shell: bash
@@ -122,6 +147,12 @@ jobs:
         shell: bash
         run: |
           source scripts/linux/lib/app-version.sh
+          uv_dir=""
+          if command -v uv >/dev/null 2>&1; then
+            uv_dir="$(uv cache dir 2>/dev/null || true)"
+          else
+            uv_dir="${XDG_CACHE_HOME:-$HOME/.cache}/uv"
+          fi
           py="$(resolve_python || true)"
           pip_dir=""
           py_ver="unknown"
@@ -129,18 +160,23 @@ jobs:
             pip_dir="$("$py" -m pip cache dir 2>/dev/null || true)"
             py_ver="$("$py" -c 'import sys; sys.stdout.write(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || printf 'unknown')"
           fi
-          printf 'pip=%s\n' "$pip_dir" >> "$GITHUB_OUTPUT"
-          printf 'python=%s\n' "$py_ver" >> "$GITHUB_OUTPUT"
+          {
+            printf 'paths<<CACHE_PATHS\n'
+            [ -n "$uv_dir" ] && printf '%s\n' "$uv_dir"
+            [ -n "$pip_dir" ] && printf '%s\n' "$pip_dir"
+            printf 'CACHE_PATHS\n'
+            printf 'python=%s\n' "$py_ver"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Cache the downloads
-        if: ${{ steps.caches.outputs.pip != '' }}
+        if: ${{ steps.caches.outputs.paths != '' }}
         uses: actions/cache@v6
         with:
-          path: ${{ steps.caches.outputs.pip }}
-          key: pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          path: ${{ steps.caches.outputs.paths }}
+          key: deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-${{ hashFiles('uv.lock', 'pyproject.toml') }}
           restore-keys: |
-            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-
-            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-lint-
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
 
       - name: Set up the environment
         shell: bash

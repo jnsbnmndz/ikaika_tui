@@ -502,11 +502,16 @@ is how a build is tested before it is published.
 
 ### Release notes and atomic multi-platform publishing
 
-Windows, macOS, and Linux each stage their built installers as workflow artifacts, and a
-final `publish` job waits for all three platforms to succeed before running a single
-`gh release create` with every asset attached at once. That prevents partial releases and
-works with GitHub's Immutable Releases (where uploading additional assets after creation
-fails with HTTP 422).
+The release workflow runs in three stages: `prepare` (on `ubuntu-22.04`, the only job that
+fetches full tag history) validates inputs and signing secrets, checks the tag is free, and
+stages the bumped `VERSION`, `pyproject.toml`, and `uv.lock`; `build-windows`, `build-macos`,
+and `build-linux` then run in parallel on shallow checkouts and stage their built installers
+(plus the updated benchmark table in `README.md`); finally, `publish` runs only after all
+three platforms succeed, pushes the release commit and tag atomically (`git push --atomic`),
+and executes a single `gh release create` with every asset attached at once. That halves
+release wall-clock time, avoids burning version numbers or pushing commits on partial
+failure, and works with GitHub's Immutable Releases (where uploading additional assets after
+creation fails with HTTP 422).
 
 `POST /releases/generate-notes` returns the changelog GitHub builds from the commits and
 pull requests since the last release, and `publish` composes the body itself: per-platform
@@ -519,15 +524,16 @@ the four lines.
 
 ### CI
 
-The **download** caches — pip's and PyInstaller's — never the virtualenv: a restored pip
-cache cannot make a run wrong, while a `.venv` carrying an interpreter the runner has since
-upgraded fails on a cache *hit* and passes on a miss. Cache paths are asked for
-(`pip cache dir`), not written down, and caching is never why a run fails.
+The **download** caches — `uv`'s, `pip`'s, and PyInstaller's — never the virtualenv: a
+restored package cache cannot make a run wrong, while a `.venv` carrying an interpreter the
+runner has since upgraded fails on a cache *hit* and passes on a miss. Cache paths are asked
+for (`uv cache dir`, `pip cache dir`), combined into one `actions/cache` step per job, and
+caching is never why a run fails.
 
-`.github/dependabot.yml` opens the pull requests; `.\script.ps1 check-actions` runs weekly
-and **fails** when an action has moved on. Both, because a version check whose only output
-is a pull request has no way to say it has stopped running. It used to be a third-party
-container action, which is exactly how it failed — `docs/pitfalls.md` 8.1.
+`.github/dependabot.yml` opens the pull requests; `./script.ps1 check-actions` runs weekly on
+`ubuntu-22.04` and **fails** when an action has moved on. Both, because a version check whose
+only output is a pull request has no way to say it has stopped running. It used to be a
+third-party container action, which is exactly how it failed — `docs/pitfalls.md` 8.1.
 
 ## Template packs
 
