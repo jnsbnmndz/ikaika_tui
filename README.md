@@ -496,12 +496,17 @@ clearing the repository in Advanced stops both halves. **Check for Updates** is 
 that reports everything properly, and it can also run an installer you point it at, which
 is how a build is tested before it is published.
 
-### Release notes
+### Release notes and atomic multi-platform publishing
+
+Windows, macOS, and Linux each stage their built installers as workflow artifacts, and a
+final `publish` job waits for all three platforms to succeed before running a single
+`gh release create` with every asset attached at once. That prevents partial releases and
+works with GitHub's Immutable Releases (where uploading additional assets after creation
+fails with HTTP 422).
 
 `POST /releases/generate-notes` returns the changelog GitHub builds from the commits and
-pull requests since the last release, and the workflow composes the body itself: the four
-lines that matter to somebody installing — version, whether it is signed, where it installs
-— then a rule, then the generated part.
+pull requests since the last release, and `publish` composes the body itself: per-platform
+install notes for Windows, macOS, and Linux, then a rule, then the generated changelog.
 
 Composed here rather than by passing `--generate-notes` to `gh release create`, because
 that flag generates the title *and* body and what happens to a `--notes` given alongside it
