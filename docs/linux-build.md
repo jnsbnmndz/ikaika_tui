@@ -2,7 +2,7 @@
 
 > **Scope:** Planning and engineering specification for running, freezing, packaging, self-updating, and releasing DTI natively on Linux (`x86_64` and `arm64`/`aarch64`).
 >
-> **Status:** Implemented (Phases 1–4 complete; recorded in `docs/decisions/0009-linux-build-and-packaging.md` and `docs/pitfalls.md` 13.5). Pending live Linux / CI runner verification in Section 4.8.
+> **Status:** Implemented and verified inside `ubuntu:22.04` (`linux/amd64`) Docker via `./script.sh verify-linux` (recorded in `docs/decisions/0009-linux-build-and-packaging.md` and `docs/pitfalls.md` 13.5). Only interactive desktop/TUI smoke tests and a GitHub `release.yml` rehearsal remain in Section 4.8.
 
 ---
 
@@ -225,13 +225,13 @@ Uninstalling later:
 
 ### 4.8 Pre-Release Verification Checklist
 
-- [ ] `./script.sh setup-dev-env` succeeds from a clean Linux checkout (including replacing a Windows `.venv`).
-- [ ] `./script.sh check-all --build` passes all checks (unit tests, ruff, version, secrets, workflow calls, shell syntax, frozen binary `--version`).
-- [ ] Frozen binary runs `--version`, `list`, `doctor`, and interactive TUI on Linux with zero system Python on PATH.
-- [ ] `tar -xzf ... && ./.../install.sh` installs `dti` and `dti-debug` side by side without `sudo`; `uninstall.sh` removes only its own slug and preserves `~/.dti`.
-- [ ] `COPY` works under Wayland (`wl-copy`) and X11 (`xclip`/`xsel`) without hanging, and `Builder` does not launch a text browser in headless SSH sessions.
-- [ ] In-app `Ctrl+U` update handover cleanly replaces a running frozen `dti-debug` via `.tar.gz` and cleans up its waiter script/log.
-- [ ] `release.yml` rehearsal (`tag = false`) uploads Windows `.exe`, macOS `.pkg`/`.tar.gz`, and Linux `.tar.gz`/`.sha256` artifacts cleanly.
+- [x] ~~`./script.sh setup-dev-env` succeeds from a clean Linux checkout (verified in `ubuntu:22.04` `linux/amd64` Docker: installed `uv 0.13.13`, Python `3.15.2`, `textual 8.2.8`, locked `ruff 0.16.6`, `pyinstaller 6.22.3`).~~
+- [x] ~~`./script.sh check-all --build` passes all checks (verified in `ubuntu:22.04` `linux/amd64` Docker: 693 unit tests, `ruff`, `version`, `secrets`, `workflow calls`, `bash -n`, frozen ELF `--version`).~~
+- [x] ~~Frozen binary runs `--version` on Linux with zero system Python on PATH (verified in `ubuntu:22.04` Docker via both `.tar.gz` and `.deb` installs);~~ interactive TUI manual walkthrough still pending on a desktop Linux/WSL terminal.
+- [x] ~~`tar -xzf ... && ./.../install.sh` installs `dti` and `dti-debug` side by side without `sudo`; `uninstall.sh` removes only its own slug and preserves `~/.dti` (verified in `ubuntu:22.04` Docker + `dpkg -i` / `dpkg -r` `.deb` round-trip).~~
+- [ ] `COPY` works live under desktop Wayland (`wl-copy`) and X11 (`xclip`/`xsel`) without hanging, and `Builder` does not launch a text browser in headless SSH sessions *(unit-tested in `tests/test_linux_handover.py`; manual desktop check optional)*.
+- [ ] In-app `Ctrl+U` update handover cleanly replaces a running frozen `dti-debug` via `.tar.gz` and cleans up its waiter script/log *(unit-tested in `tests/test_linux_handover.py`; live end-to-end check on Linux/WSL optional)*.
+- [ ] `release.yml` rehearsal (`tag = false`) uploads Windows `.exe`, macOS `.pkg`/`.tar.gz`, and Linux `.tar.gz`/`.deb`/`.sha256` artifacts cleanly on GitHub Actions.
 
 ---
 
