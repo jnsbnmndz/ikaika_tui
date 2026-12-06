@@ -3,9 +3,12 @@
 import asyncio
 import fnmatch
 import json
+import os
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +23,61 @@ from company_tui.domain.updates import (
 
 ALLOWED_SCHEMES = ("http", "https")
 """What a release URL may be, checked before it is opened."""
+
+SYSTEM_CA_BUNDLES: tuple[str, ...] = (
+    "/etc/ssl/cert.pem",
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/ca-bundle.pem",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+)
+"""Standard POSIX root CA bundles for frozen builds whose OpenSSL points at a build-host path."""
+
+
+def build_ssl_context(
+    *,
+    candidates: tuple[str, ...] = SYSTEM_CA_BUNDLES,
+    default_context_factory: Callable[[], ssl.SSLContext] = ssl.create_default_context,
+    environ: Mapping[str, str] | None = None,
+) -> ssl.SSLContext:
+    """Return a verifying TLS context, falling back to system CA bundles when OpenSSL loaded none.
+
+    PyInstaller binaries frozen with Homebrew or uv standalone CPython inherit the build runner's
+    compile-time OPENSSLDIR, which often does not exist on the target macOS or Linux machine.
+    `ssl.create_default_context()` then succeeds with zero CA certificates and every HTTPS request
+    fails with `CERTIFICATE_VERIFY_FAILED`. Explicit `SSL_CERT_FILE`/`SSL_CERT_DIR` settings win;
+    otherwise the first readable system CA bundle populates the store without relaxing verification.
+    """
+    context = default_context_factory()
+    if context.cert_store_stats().get("x509_ca", 0) > 0:
+        return context
+
+    env = os.environ if environ is None else environ
+    explicit_dir = env.get("SSL_CERT_DIR", "").strip()
+    if explicit_dir and Path(explicit_dir).is_dir():
+        return context
+
+    for bundle in candidates:
+        path = Path(bundle)
+        if not path.is_file():
+            continue
+        try:
+            context.load_verify_locations(cafile=str(path))
+        except (OSError, ssl.SSLError):
+            continue
+        if context.cert_store_stats().get("x509_ca", 0) > 0:
+            return context
+
+    try:
+        import certifi
+    except ImportError:
+        return context
+
+    try:
+        context.load_verify_locations(cafile=certifi.where())
+    except (OSError, ssl.SSLError):
+        pass
+    return context
 
 
 def require_http(url: str) -> None:
@@ -42,8 +100,18 @@ MAX_BYTES = 4 * 1024 * 1024
 """A releases listing is tens of kilobytes. Capped so a wrong `api_base` pointed."""
 
 class HttpReleaseFeed(ReleaseFeedPort):
-    def __init__(self, timeout: int = TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self,
+        timeout: int = TIMEOUT_SECONDS,
+        ssl_context: ssl.SSLContext | None = None,
+    ) -> None:
         self._timeout = timeout
+        self._ssl_context = ssl_context
+
+    def _context(self) -> ssl.SSLContext:
+        if self._ssl_context is None:
+            self._ssl_context = build_ssl_context()
+        return self._ssl_context
 
     async def releases(self, source: UpdateSource) -> tuple[Release, ...]:
         problem = source.problem
@@ -61,7 +129,9 @@ class HttpReleaseFeed(ReleaseFeedPort):
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:  # noqa: S310 - require_http above
+            with urllib.request.urlopen(  # noqa: S310 - require_http above
+                request, timeout=self._timeout, context=self._context()
+            ) as response:
                 raw = response.read(MAX_BYTES)
         except urllib.error.HTTPError as error:
             raise ReleaseFeedError(self._http_problem(error, source)) from error
@@ -139,8 +209,18 @@ PARTIAL_SUFFIX = ".part"
 class HttpAssetDownload(AssetDownloadPort):
     """`AssetDownloadPort` over `urllib`, in a thread, in chunks."""
 
-    def __init__(self, timeout: int = DOWNLOAD_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self,
+        timeout: int = DOWNLOAD_TIMEOUT_SECONDS,
+        ssl_context: ssl.SSLContext | None = None,
+    ) -> None:
         self._timeout = timeout
+        self._ssl_context = ssl_context
+
+    def _context(self) -> ssl.SSLContext:
+        if self._ssl_context is None:
+            self._ssl_context = build_ssl_context()
+        return self._ssl_context
 
     async def fetch(self, url: str, target: Path) -> int:
         return await asyncio.to_thread(self._pull, url, target)
@@ -150,7 +230,9 @@ class HttpAssetDownload(AssetDownloadPort):
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310 - require_http above
         staging = target.with_suffix(target.suffix + PARTIAL_SUFFIX)
         total = 0
-        with urllib.request.urlopen(request, timeout=self._timeout) as response:  # noqa: S310 - require_http above
+        with urllib.request.urlopen(  # noqa: S310 - require_http above
+            request, timeout=self._timeout, context=self._context()
+        ) as response:
             with staging.open("wb") as handle:
                 while True:
                     chunk = response.read(DOWNLOAD_CHUNK)

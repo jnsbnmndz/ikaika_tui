@@ -686,6 +686,21 @@ tripping `bump-version`'s dirty-tree check in `release.yml` once `.gitattributes
 that cannot collide with caller parameters, and `Set-EnvValue` writes LF via `WriteAllText`
 matching `.gitattributes`.
 
+### 13.8 Frozen macOS and Linux binaries inherit a build-host `OPENSSLDIR` with zero CA roots
+
+PyInstaller bundles built with Homebrew or `uv`'s standalone CPython embed the build
+runner's compile-time OpenSSL CA path (such as `/opt/homebrew/etc/openssl@3/cert.pem` or
+`/install/etc/ssl/cert.pem`). On a target Mac or Linux machine where that path does not
+exist, `ssl.create_default_context()` succeeds silently with `x509_ca == 0`, so every
+HTTPS call in `Check for Updates` fails with `[SSL: CERTIFICATE_VERIFY_FAILED] unable to
+get local issuer certificate`.
+
+**Rule.** `HttpReleaseFeed` and `HttpAssetDownload` build their TLS context through
+`build_ssl_context()`, which keeps strict verification (`CERT_REQUIRED`, hostname check
+enabled), preserves explicit `SSL_CERT_FILE`/`SSL_CERT_DIR` overrides, and loads the first
+readable OS root CA bundle (`/etc/ssl/cert.pem` on macOS, distro bundles on Linux)
+whenever OpenSSL's default store loaded zero CA certificates.
+
 
 
 
