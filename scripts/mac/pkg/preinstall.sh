@@ -1,20 +1,18 @@
 #!/usr/bin/env bash
-# Removes any previous installation of __INSTALL_SLUG__ before unpacking the new payload,
+# Removes any previous installation of __INSTALL_SLUG__ in the exact domain macOS Installer
+# is unpacking into ($2 = "/" for system install, or $2 = "/Users/<name>" for user install),
 # so files removed between releases never linger under _internal/.
 
 set -euo pipefail
 
-TARGET_HOME="${2:-}"
-TARGET_HOME="${TARGET_HOME%/}"
-if [ -z "$TARGET_HOME" ] || [ "$TARGET_HOME" = "/" ]; then
-    TARGET_HOME="${HOME:-}"
-fi
-if [ -z "$TARGET_HOME" ] || [ ! -d "$TARGET_HOME" ]; then
-    printf 'Cannot resolve target user home directory.\n' >&2
-    exit 1
+DEST="${2:-}"
+DEST="${DEST%/}"
+if [ -z "$DEST" ] || [ "$DEST" = "/" ]; then
+    INSTALL_DIR="/Library/Application Support/__INSTALL_SLUG__"
+else
+    INSTALL_DIR="${DEST}/Library/Application Support/__INSTALL_SLUG__"
 fi
 
-INSTALL_DIR="${TARGET_HOME}/Library/Application Support/__INSTALL_SLUG__"
 if [ -d "$INSTALL_DIR" ]; then
     rm -rf "$INSTALL_DIR"
 fi

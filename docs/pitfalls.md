@@ -657,4 +657,20 @@ or SSH sessions with neither `DISPLAY` nor `WAYLAND_DISPLAY`, Python's `webbrows
 can launch a text-mode browser (`lynx`/`w3m`) directly on top of Textual; `BuilderCapability`
 checks for a display or explicit `BROWSER` before calling it.
 
+### 13.6 macOS `.pkg` scripts must honor `$2` directly and update both `.zprofile` and `.zshrc`
+
+Opening a `.pkg` via Finder (`Installer.app`) may unpack into `/` (`/Library/Application Support`)
+and pass `$2 = "/"` even when `enable_currentUserHome="true"` is set, whereas CLI
+`installer -target CurrentUserHomeDirectory` unpacks into `$HOME/Library/Application Support`
+and passes `$2 = "$HOME"`. Rewriting `$2 = "/"` to `$HOME` inside `preinstall`/`postinstall`
+deleted the per-user copy and created a dangling `~/.local/bin/dti` symlink pointing at
+nothing. Additionally, IDE integrated terminals spawn non-login interactive `zsh` shells that
+read `~/.zshrc` rather than `~/.zprofile`.
+
+**Rule.** `preinstall.sh` and `postinstall.sh` derive the unpacked directory from `$2`
+directly (`/` -> `/Library/Application Support/...` + `/usr/local/bin/...`; `/Users/<name>`
+-> `~/Library/Application Support/...` + `~/.local/bin/...`), and per-user installs add the
+fenced PATH block to both `~/.zprofile` and `~/.zshrc`.
+
+
 
