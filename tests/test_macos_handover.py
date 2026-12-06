@@ -153,7 +153,7 @@ class PosixTerminalAndClipboard(unittest.TestCase):
     def test_copy_to_system_clipboard_uses_pbcopy_on_darwin(self):
         calls: list[tuple[tuple[str, ...], str]] = []
 
-        def fake_run(cmd, *, input, text, capture_output, check, shell, timeout):
+        def fake_run(cmd, *, input, text, stdout, stderr, check, shell, timeout):
             calls.append((cmd, input))
             return subprocess.CompletedProcess(cmd, 0)
 

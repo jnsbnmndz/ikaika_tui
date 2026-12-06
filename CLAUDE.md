@@ -30,7 +30,8 @@ python -m unittest discover
 ```
 
 Building, releasing and signing go through one entry point per OS (`.\script.ps1` on
-Windows, `./script.sh` on macOS), and the GitHub Actions workflows call those same files
+Windows, `./script.sh` on macOS and Linux — auto-dispatched to `scripts/mac/` or
+`scripts/linux/`), and the GitHub Actions workflows call those same files
 rather than restating the steps in YAML — a workflow with its own list of steps is a
 second, silently diverging answer to what a release is, and it is the one nobody can run
 locally.
@@ -47,12 +48,12 @@ locally.
 ```
 
 ```sh
-./script.sh                               # commands are discovered from scripts/mac/
+./script.sh                               # discovers commands from scripts/mac/ or scripts/linux/
 ./script.sh setup-dev-env                 # one-shot setup: uv, .venv, ruff, PyInstaller, pre-push hook
-./script.sh check-all                     # the macOS gate; --install-hook for pre-push
-./script.sh build-app                     # freeze and ad-hoc sign (--sign for Developer ID)
+./script.sh check-all                     # the macOS/Linux gate; --install-hook for pre-push
+./script.sh build-app                     # freeze (ad-hoc signed on macOS; GLIBC check on Linux)
 ./script.sh benchmark                     # time startup across bytecode levels
-./script.sh build-installer               # per-user .pkg + portable .tar.gz
+./script.sh build-installer               # macOS: .pkg + .tar.gz; Linux: .tar.gz + .sha256 (+ --deb)
 ```
 
 A debug build is a **separate install**, not a replacement: directory, Add/Remove entry,
@@ -536,7 +537,7 @@ The app also asks for itself, once, as it starts: `application/updates.py` runs 
 - `python -m unittest discover` passes.
 - `python -m company_tui list` succeeds.
 - `python -m company_tui doctor` succeeds.
-- `.\script.ps1 check-all` (Windows) or `./script.sh check-all` (macOS) passes. It is the same gate CI runs, and it reports a
+- `.\script.ps1 check-all` (Windows) or `./script.sh check-all` (macOS/Linux) passes. It is the same gate CI runs, and it reports a
   missing linter as SKIP rather than FAIL — an incomplete machine is not a broken
   repository — while listing every skip, because "everything passed" when three
   checks never ran is the report that gets believed and should not be.

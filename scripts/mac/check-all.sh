@@ -188,7 +188,7 @@ else
         if ! bash -n "$sh_file" 2>/dev/null; then
             SHELL_BAD+=("${sh_file#"${ROOT}"/}")
         fi
-    done < <(find "${ROOT}/script.sh" "${ROOT}/scripts/mac" -type f -name '*.sh' -print0 2>/dev/null)
+    done < <(find "${ROOT}/script.sh" "${ROOT}/scripts/mac" "${ROOT}/scripts/linux" -type f -name '*.sh' -print0 2>/dev/null)
     if [ "${#SHELL_BAD[@]}" -gt 0 ]; then
         add_result 'shell syntax' 'FAIL' "${SHELL_BAD[*]}"
     else

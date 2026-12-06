@@ -22,17 +22,24 @@ WINDOWS_ASSET_PATTERN = "*-setup*.exe"
 MACOS_ARM64_ASSET_PATTERN = "*-macos-arm64*.pkg"
 MACOS_X86_64_ASSET_PATTERN = "*-macos-x86_64*.pkg"
 MACOS_ASSET_PATTERN = "*-macos*.pkg"
+LINUX_X86_64_ASSET_PATTERN = "*-linux-x86_64*.tar.gz"
+LINUX_ARM64_ASSET_PATTERN = "*-linux-arm64*.tar.gz"
+LINUX_ASSET_PATTERN = "*-linux*.tar.gz"
 KNOWN_DEFAULT_ASSET_PATTERNS: frozenset[str] = frozenset(
     {
         WINDOWS_ASSET_PATTERN,
         MACOS_ARM64_ASSET_PATTERN,
         MACOS_X86_64_ASSET_PATTERN,
         MACOS_ASSET_PATTERN,
+        LINUX_X86_64_ASSET_PATTERN,
+        LINUX_ARM64_ASSET_PATTERN,
+        LINUX_ASSET_PATTERN,
     }
 )
 
 WINDOWS_INSTALLER_SUFFIXES: tuple[str, ...] = (".exe",)
 MACOS_INSTALLER_SUFFIXES: tuple[str, ...] = (".pkg", ".tar.gz", ".tgz")
+LINUX_INSTALLER_SUFFIXES: tuple[str, ...] = (".tar.gz", ".tgz")
 
 
 def default_asset_pattern(
@@ -40,13 +47,19 @@ def default_asset_pattern(
 ) -> str:
     """The release asset glob for this OS and CPU architecture."""
     target = sys.platform if platform_name is None else platform_name
+    arch = (platform.machine() if machine is None else machine).lower()
     if target == "darwin":
-        arch = (platform.machine() if machine is None else machine).lower()
         if arch in ("arm64", "aarch64"):
             return MACOS_ARM64_ASSET_PATTERN
         if arch in ("x86_64", "amd64"):
             return MACOS_X86_64_ASSET_PATTERN
         return MACOS_ASSET_PATTERN
+    if target.startswith("linux"):
+        if arch in ("x86_64", "amd64"):
+            return LINUX_X86_64_ASSET_PATTERN
+        if arch in ("arm64", "aarch64"):
+            return LINUX_ARM64_ASSET_PATTERN
+        return LINUX_ASSET_PATTERN
     return WINDOWS_ASSET_PATTERN
 
 
@@ -55,6 +68,8 @@ def installer_suffixes(platform_name: str | None = None) -> tuple[str, ...]:
     target = sys.platform if platform_name is None else platform_name
     if target == "darwin":
         return MACOS_INSTALLER_SUFFIXES
+    if target.startswith("linux"):
+        return LINUX_INSTALLER_SUFFIXES
     return WINDOWS_INSTALLER_SUFFIXES
 
 
@@ -72,6 +87,8 @@ def default_installer_filename(
     target = sys.platform if platform_name is None else platform_name
     if target == "darwin":
         return f"{prefix}-macos.pkg"
+    if target.startswith("linux"):
+        return f"{prefix}-linux.tar.gz"
     return f"{prefix}-setup.exe"
 
 

@@ -160,19 +160,40 @@ def release_terminal(modes: tuple[Any, Any] = (None, None)) -> bool:
     return written
 
 
+def _clipboard_command() -> tuple[str, ...] | None:
+    """Native clipboard writer for the current OS and display session, if any."""
+    if sys.platform == "darwin":
+        pbcopy = shutil.which("pbcopy")
+        return (pbcopy,) if pbcopy else None
+    if sys.platform.startswith("linux"):
+        if os.environ.get("WAYLAND_DISPLAY"):
+            wl_copy = shutil.which("wl-copy")
+            if wl_copy:
+                return (wl_copy,)
+        if os.environ.get("DISPLAY"):
+            xclip = shutil.which("xclip")
+            if xclip:
+                return (xclip, "-selection", "clipboard")
+            xsel = shutil.which("xsel")
+            if xsel:
+                return (xsel, "--clipboard", "--input")
+    return None
+
+
 def copy_to_system_clipboard(text: str) -> bool:
-    """Write `text` via `pbcopy` on macOS, where Apple Terminal ignores OSC 52."""
-    if sys.platform != "darwin" or not text:
+    """Write `text` via a native clipboard utility where OSC 52 is ignored."""
+    if not text:
         return False
-    pbcopy = shutil.which("pbcopy")
-    if pbcopy is None:
+    command = _clipboard_command()
+    if command is None:
         return False
     try:
         finished = subprocess.run(
-            (pbcopy,),
+            command,
             input=text,
             text=True,
-            capture_output=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             check=False,
             shell=False,
             timeout=2,

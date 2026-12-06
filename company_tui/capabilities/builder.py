@@ -1,6 +1,8 @@
 """Arranging the interface and every setting in a browser, and saving the answer."""
 
 import asyncio
+import os
+import sys
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
@@ -163,7 +165,8 @@ class BuilderCapability(Capability):
             self._console.write(OPENING)
             self._console.write(BY_HAND.format(url=url))
             self._console.write(WAITING)
-            await asyncio.to_thread(webbrowser.open, url)
+            if _can_open_browser():
+                await asyncio.to_thread(webbrowser.open, url)
             await server.finished.wait()
         finally:
             server.stop()
@@ -189,3 +192,14 @@ class BuilderCapability(Capability):
         return next(
             (scope for scope in ConfigScope if scope.value == chosen), fallback
         )
+
+
+def _can_open_browser() -> bool:
+    """Avoid spawning a text-mode browser over Textual in headless Linux sessions."""
+    if sys.platform.startswith("linux"):
+        return bool(
+            os.environ.get("DISPLAY")
+            or os.environ.get("WAYLAND_DISPLAY")
+            or os.environ.get("BROWSER")
+        )
+    return True

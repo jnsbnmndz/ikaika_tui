@@ -17,6 +17,7 @@ from company_tui.domain.updates import (
     CHANNEL_ANY,
     DEFAULT_API_BASE,
     DEFAULT_ASSET_PATTERN,
+    LINUX_X86_64_ASSET_PATTERN,
     MACOS_ARM64_ASSET_PATTERN,
     WINDOWS_ASSET_PATTERN,
     UpdateSource,
@@ -172,16 +173,20 @@ class ReadingSomethingOdd(unittest.TestCase):
         self.assertTrue(any("updates.api_base" in p for p in problems))
 
     def test_foreign_os_default_asset_pattern_normalizes_to_current_os(self):
-        foreign = (
-            MACOS_ARM64_ASSET_PATTERN
-            if DEFAULT_ASSET_PATTERN == WINDOWS_ASSET_PATTERN
-            else WINDOWS_ASSET_PATTERN
+        candidates = (
+            WINDOWS_ASSET_PATTERN,
+            MACOS_ARM64_ASSET_PATTERN,
+            LINUX_X86_64_ASSET_PATTERN,
         )
-        document = write_document(Settings())
-        document["updates"]["asset_pattern"] = foreign
-        restored, problems = read_document(document, Settings())
-        self.assertEqual((), problems)
-        self.assertEqual(DEFAULT_ASSET_PATTERN, restored.updates.asset_pattern)
+        for foreign in candidates:
+            if foreign == DEFAULT_ASSET_PATTERN:
+                continue
+            with self.subTest(foreign=foreign):
+                document = write_document(Settings())
+                document["updates"]["asset_pattern"] = foreign
+                restored, problems = read_document(document, Settings())
+                self.assertEqual((), problems)
+                self.assertEqual(DEFAULT_ASSET_PATTERN, restored.updates.asset_pattern)
 
 
 class ThroughARealFile(unittest.TestCase):

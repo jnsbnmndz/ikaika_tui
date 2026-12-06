@@ -330,15 +330,15 @@ a release is.
 .\script.ps1 build-installer -Sign        # wrap it in NSIS
 ```
 
-On macOS, `./script.sh` mirrors the same entry point (`docs/decisions/0008`):
+On macOS and Linux, `./script.sh` mirrors the same entry point (`docs/decisions/0008`, `docs/decisions/0009`):
 
 ```sh
-./script.sh                               # commands are discovered from scripts/mac/
+./script.sh                               # discovers commands from scripts/mac/ or scripts/linux/
 ./script.sh setup-dev-env                 # one-shot setup: uv, .venv, ruff, PyInstaller, pre-push hook
-./script.sh check-all                     # the macOS gate; --install-hook for pre-push
-./script.sh build-app                     # freeze and ad-hoc sign (--sign for Developer ID)
+./script.sh check-all                     # the macOS/Linux gate; --install-hook for pre-push
+./script.sh build-app                     # freeze (ad-hoc signed on macOS; GLIBC check on Linux)
 ./script.sh benchmark                     # time startup across bytecode levels
-./script.sh build-installer               # per-user .pkg + portable .tar.gz
+./script.sh build-installer               # macOS: .pkg + .tar.gz; Linux: .tar.gz + .sha256 (+ --deb)
 ```
 
 ### The build number comes from the tags
@@ -456,6 +456,10 @@ and a portable `.tar.gz` — installing under `~/Library/Application Support/dti
 `dti-debug`) with a symlink in `~/.local/bin` and a fenced PATH block in `~/.zprofile`,
 requiring no administrator prompt and preserving release/debug isolation (`docs/decisions/0008`).
 
+On Linux, `./script.sh build-installer` produces a per-user `.tar.gz` (with bundled
+`install.sh` / `uninstall.sh` targeting `~/.local/share/dti` or `dti-debug` and
+`~/.local/bin`), a `.sha256` checksum, and an optional `.deb` (`--deb`, `docs/decisions/0009`).
+
 ### Updating itself
 
 The app asks the release feed once at launch and says nothing unless the answer is useful.
@@ -464,11 +468,12 @@ If there is a newer build it downloads the installer and the header grows a badg
 toolbox and hands over.
 
 The handover is the whole feature. On Windows, the installer runs the old uninstaller and
-then `RMDir /r` over the directory holding the running `dti.exe`; on macOS, `preinstall`
-replaces the bundle directory under `~/Library/Application Support`. So on both platforms
-it is started by a **third** process that waits for this one to exit (`WindowsHandover` via
-Windows PowerShell 5.1 on Windows; `MacOSHandover` via detached `/bin/sh` running
-`installer -pkg ... -target CurrentUserHomeDirectory` or extracting `.tar.gz` on macOS):
+then `RMDir /r` over the directory holding the running `dti.exe`; on macOS and Linux, the
+updater replaces the bundle directory under `~/Library/Application Support` or
+`~/.local/share`. So on all three platforms it is started by a **third** process that waits
+for this one to exit (`WindowsHandover` via Windows PowerShell 5.1 on Windows;
+`MacOSHandover` via detached `/bin/sh` on macOS; `LinuxHandover` via detached `/bin/sh`
+extracting `.tar.gz` atomically on Linux):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File <script> -WaitPid <pid> -Installer <path>

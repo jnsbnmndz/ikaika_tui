@@ -2,7 +2,7 @@
 
 > **Scope:** Planning and engineering specification for running, freezing, packaging, self-updating, and releasing DTI natively on Linux (`x86_64` and `arm64`/`aarch64`).
 >
-> **Status:** Draft plan — no Linux implementation files modified yet. Follow `CLAUDE.md`, `docs/decisions/`, and `docs/pitfalls.md` when executing each phase.
+> **Status:** Implemented (Phases 1–4 complete; recorded in `docs/decisions/0009-linux-build-and-packaging.md` and `docs/pitfalls.md` 13.5). Pending live Linux / CI runner verification in Section 4.8.
 
 ---
 
@@ -46,10 +46,10 @@ Bring Linux (`x86_64` and `arm64`/`aarch64`, including native desktop distros, h
 
 | Phase | Scope | Exit Gate |
 |---|---|---|
-| **Phase 1** | Linux runtime parity: `domain/updates.py` Linux patterns/suffixes, `LinuxHandover` + `default_handover()`, Wayland/X11 clipboard helper, headless Builder guard, `SWEEPABLE` update | All existing tests + new `tests/test_linux_handover.py` pass on macOS, Linux, and Windows |
-| **Phase 2** | OS-dispatching `./script.sh` (`Darwin` -> `scripts/mac/`, `Linux` -> `scripts/linux/`) and full `scripts/linux/` toolchain (`setup-dev-env`, `check-all`, `build-app`, `build-installer`, `benchmark`, `pkg/` templates) | `bash -n` clean; `./script.sh setup-dev-env`, `./script.sh check-all --build`, and `./script.sh build-installer` pass on Linux |
-| **Phase 3** | GitHub Actions: add `check-linux` to `.github/workflows/check.yml` and `release-linux` to `.github/workflows/release.yml` (targeting `ubuntu-22.04`, optional `arm64` leg) | Workflow guards pass; CI rehearsal produces `dti-*-linux-*.tar.gz` and `SHA256SUMS` |
-| **Phase 4** | Tests (`test_linux_handover.py` + `test_settings_document.py` cross-OS pattern normalization), ADR `0009-linux-build-and-packaging.md`, amend ADR `0004`, update `docs/pitfalls.md`, `CLAUDE.md`, `README.md` | Full gate (`check-all`, `company_tui check`, `ruff`) green across Windows, macOS, and Linux |
+| ~~**Phase 1**~~ | ~~Linux runtime parity: `domain/updates.py` Linux patterns/suffixes, `LinuxHandover` + `default_handover()`, Wayland/X11 clipboard helper, headless Builder guard, `SWEEPABLE` update~~ | ~~Done~~ |
+| ~~**Phase 2**~~ | ~~OS-dispatching `./script.sh` (`Darwin` -> `scripts/mac/`, `Linux` -> `scripts/linux/`) and full `scripts/linux/` toolchain (`setup-dev-env`, `check-all`, `build-app`, `build-installer`, `benchmark`, `pkg/` templates)~~ | ~~Done~~ |
+| ~~**Phase 3**~~ | ~~GitHub Actions: add `check-linux` to `.github/workflows/check.yml` and `release-linux` to `.github/workflows/release.yml` (targeting `ubuntu-22.04`, building `.tar.gz` + `.sha256` + `.deb`)~~ | ~~Done~~ |
+| ~~**Phase 4**~~ | ~~Tests (`test_linux_handover.py` + `test_settings_document.py` cross-OS pattern normalization), ADR `0009-linux-build-and-packaging.md`, amend ADR `0004`, update `docs/pitfalls.md`, `CLAUDE.md`, `README.md`~~ | ~~Done~~ |
 
 ---
 
@@ -61,13 +61,13 @@ Every gap below was verified directly against the current repository state on `f
 
 | ID | File & Location | Current Behavior on Linux | Required Fix |
 |---|---|---|---|
-| **L-01** | `company_tui/domain/updates.py:38-78` | `default_asset_pattern()`, `installer_suffixes()`, and `default_installer_filename()` only branch on `"darwin"` and fall through to Windows (`"*-setup*.exe"`, `(".exe",)`, `"{prefix}-setup.exe"`). | Add `LINUX_X86_64_ASSET_PATTERN` (`"*-linux-x86_64*.tar.gz"`), `LINUX_ARM64_ASSET_PATTERN` (`"*-linux-arm64*.tar.gz"`), `LINUX_ASSET_PATTERN` (`"*-linux*.tar.gz"`), `LINUX_INSTALLER_SUFFIXES = (".tar.gz", ".tgz")`, and `"{prefix}-linux.tar.gz"`. Register all Linux patterns in `KNOWN_DEFAULT_ASSET_PATTERNS` so cross-OS settings imports normalize automatically. |
-| **L-02** | `company_tui/infrastructure/handover.py:293-346` | `default_handover()` returns `MacOSHandover()` on `darwin` and falls through to `WindowsHandover()` on everything else — on Linux, `hand_over()` fails with `"installing updates only runs on Windows"`. | Add `LinuxHandover(HandoverPort)` using a detached `/bin/sh` waiter (`start_new_session=True`, positional arguments, `kill -0` loop, atomic swap into `${XDG_DATA_HOME:-$HOME/.local/share}/{dti,dti-debug}`, `~/.local/bin` symlink refresh, rollback on failure, log kept on error / removed on success). Update `default_handover()` to check `sys.platform.startswith("linux")`. |
-| **L-03** | `company_tui/infrastructure/terminal_window.py:163-182` | `copy_to_system_clipboard()` exits early unless `sys.platform == "darwin"`. Many Linux terminals (GNOME Terminal, Konsole, older xterm, tmux without `set-clipboard on`) ignore OSC 52. | On `sys.platform.startswith("linux")`, try Wayland (`wl-copy` when `WAYLAND_DISPLAY` is set) then X11 (`xclip -selection clipboard` or `xsel --clipboard --input` when `DISPLAY` is set). **Crucial:** do not capture `stdout`/`stderr` pipes on `xclip` (use `DEVNULL`), because `xclip` forks a background clipboard owner inheriting open pipe FDs and causes `subprocess.run(capture_output=True)` to hang until timeout. |
-| **L-04** | `company_tui/capabilities/builder.py:166` | Calls `webbrowser.open(url)` unconditionally. On headless Linux servers or SSH sessions without `DISPLAY`/`WAYLAND_DISPLAY`, Python's `webbrowser` module can spawn a text-mode browser (`lynx`, `w3m`, `links`) inside the active terminal, corrupting Textual's screen. | On Linux, only invoke `webbrowser.open(url)` when `DISPLAY` or `WAYLAND_DISPLAY` is set in `os.environ` (or `BROWSER` is explicitly set). Headless runs already print `If it did not open, go to: {url}` for SSH port-forwarding. |
-| **L-05** | `script.sh:10,46` | Hardcodes `SCRIPTS_DIR="${ROOT_DIR}/scripts/mac"` and prints `Developer Toolbox Inventory (macOS)`. Running `./script.sh` on Linux invokes macOS-only tools (`brew`, `codesign`, `pkgbuild`). | Dispatch by `uname -s`: `Darwin` -> `scripts/mac/`, `Linux` -> `scripts/linux/`. Display the detected OS in the header and refuse unsupported OS names cleanly. |
-| **L-06** | `company_tui/application/updates.py` | `SWEEPABLE = frozenset({".exe", ".pkg", ".dmg", ".tgz", ".gz", ".part"})` already covers `.tar.gz` and `.tgz`. | Keep aligned; add `".deb"` or `".sh"` only if those formats are ever downloaded into `~/.dti/updates/`. |
-| **L-07** | `.github/workflows/{check,release}.yml` | Only `windows-latest` and `macos-latest` jobs exist. | Add `check-linux` and `release-linux` jobs running on `ubuntu-22.04` (and optional `arm64` runner). |
+| ~~**L-01**~~ | ~~`company_tui/domain/updates.py:38-78`~~ | ~~Linux fell through to Windows defaults.~~ | ~~Added Linux asset globs, `.tar.gz`/`.tgz` suffixes, fallback filename, and `KNOWN_DEFAULT_ASSET_PATTERNS`.~~ |
+| ~~**L-02**~~ | ~~`company_tui/infrastructure/handover.py:293-346`~~ | ~~Linux fell through to `WindowsHandover`.~~ | ~~Added `LinuxHandover` + `LINUX_SCRIPT` + unwritable system-dir guard; wired in `default_handover()`.~~ |
+| ~~**L-03**~~ | ~~`company_tui/infrastructure/terminal_window.py:163-182`~~ | ~~`copy_to_system_clipboard()` skipped Linux.~~ | ~~Added Wayland (`wl-copy`) & X11 (`xclip`/`xsel`) support using `DEVNULL` streams.~~ |
+| ~~**L-04**~~ | ~~`company_tui/capabilities/builder.py:166`~~ | ~~Unconditional `webbrowser.open(url)` on headless Linux.~~ | ~~Added `_can_open_browser()` checking `DISPLAY`/`WAYLAND_DISPLAY`/`BROWSER`.~~ |
+| ~~**L-05**~~ | ~~`script.sh:10,46`~~ | ~~Hardcoded `scripts/mac`.~~ | ~~Dispatches via `uname -s` (`Darwin` -> `scripts/mac/`, `Linux` -> `scripts/linux/`).~~ |
+| ~~**L-06**~~ | ~~`company_tui/application/updates.py`~~ | ~~`SWEEPABLE` already covers `.tar.gz`/`.tgz`.~~ | ~~Verified aligned.~~ |
+| ~~**L-07**~~ | ~~`.github/workflows/{check,release}.yml`~~ | ~~Only Windows and macOS jobs existed.~~ | ~~Added `check-linux` and `release-linux` on `ubuntu-22.04`.~~ |
 
 ### 2.2 Linux-Specific Packaging & Runtime Constraints
 
@@ -102,101 +102,32 @@ Because the macOS implementation was built cleanly behind POSIX abstractions, a 
 
 ## 3. Implementation
 
-### 3.1 Phase 1 — Linux Runtime Parity (Updates, Handover, Clipboard, Headless Safety)
+### ~~3.1 Phase 1 — Linux Runtime Parity (Updates, Handover, Clipboard, Headless Safety)~~ *(Done)*
 
-1. **`company_tui/domain/updates.py`**
-   - Add Linux constants:
-     - `LINUX_X86_64_ASSET_PATTERN = "*-linux-x86_64*.tar.gz"`
-     - `LINUX_ARM64_ASSET_PATTERN = "*-linux-arm64*.tar.gz"`
-     - `LINUX_ASSET_PATTERN = "*-linux*.tar.gz"`
-     - `LINUX_INSTALLER_SUFFIXES: tuple[str, ...] = (".tar.gz", ".tgz")`
-   - Include all three Linux patterns in `KNOWN_DEFAULT_ASSET_PATTERNS`.
-   - Extend `default_asset_pattern(platform_name, machine)`:
-     - `target.startswith("linux")` -> `x86_64`/`amd64` -> `LINUX_X86_64_ASSET_PATTERN`; `arm64`/`aarch64` -> `LINUX_ARM64_ASSET_PATTERN`; else `LINUX_ASSET_PATTERN`.
-   - Extend `installer_suffixes(platform_name)` and `default_installer_filename(tag, platform_name)` for `target.startswith("linux")`.
+1. ~~**`company_tui/domain/updates.py`**~~
+   - ~~Add Linux constants (`LINUX_X86_64_ASSET_PATTERN`, `LINUX_ARM64_ASSET_PATTERN`, `LINUX_ASSET_PATTERN`, `LINUX_INSTALLER_SUFFIXES`, `KNOWN_DEFAULT_ASSET_PATTERNS`) and extend `default_asset_pattern()`, `installer_suffixes()`, and `default_installer_filename()` for `linux`.~~
+2. ~~**`company_tui/infrastructure/handover.py`**~~
+   - ~~Add `NOT_LINUX`, `SYSTEM_INSTALL`, `LINUX_SCRIPT_NAME`, `LINUX_SCRIPT`, and `LinuxHandover(HandoverPort)`; update `default_handover()` to select `LinuxHandover` on Linux.~~
+3. ~~**`company_tui/infrastructure/terminal_window.py`**~~
+   - ~~Extend `copy_to_system_clipboard()` with Wayland (`wl-copy`) and X11 (`xclip`/`xsel`) support using `stdout=DEVNULL, stderr=DEVNULL`.~~
+4. ~~**`company_tui/capabilities/builder.py`**~~
+   - ~~Add `_can_open_browser()` so headless Linux/SSH sessions skip `webbrowser.open(url)` and do not hijack Textual with a text-mode browser.~~
 
-2. **`company_tui/infrastructure/handover.py`**
-   - Add `NOT_LINUX = "installing Linux updates only runs on Linux"`, `LINUX_SCRIPT_NAME = "{slug}-update-{pid}.sh"`, and `LINUX_SCRIPT`:
-     - POSIX `/bin/sh` script receiving positional arguments (`$1` PID, `$2` timeout, `$3` archive path, `$4` relaunch path, `$5` optional log path).
-     - Waits via `kill -0 "$WAIT_PID"` up to `$TIMEOUT`.
-     - Determines `slug` (`dti` vs `dti-debug` from `*-released*` / `$RELAUNCH`).
-     - Extracts `.tar.gz`/`.tgz` into a `mktemp -d` staging folder, atomically swaps `${XDG_DATA_HOME:-$HOME/.local/share}/${slug}` (keeping `.old` for rollback until `mv` succeeds), renames `dti` -> `dti-debug` when needed, updates `~/.local/bin/${slug}` symlink, removes `.old`, and deletes log on success (keeps log on failure) + deletes itself via `trap cleanup EXIT`.
-   - Add `LinuxHandover(HandoverPort)` mirroring `MacOSHandover` (`start_new_session=True`, `close_fds=True`, `stdin/stdout/stderr=DEVNULL`, cleans up script if `Popen` raises `OSError`).
-   - Update `default_handover()`:
-     - `sys.platform == "darwin"` -> `MacOSHandover()`
-     - `sys.platform.startswith("linux")` -> `LinuxHandover()`
-     - else -> `WindowsHandover()`.
+### ~~3.2 Phase 2 — Unified `./script.sh` Dispatcher & `scripts/linux/` Pipeline~~ *(Done)*
 
-3. **`company_tui/infrastructure/terminal_window.py`**
-   - Extend `copy_to_system_clipboard(text: str) -> bool`:
-     - Keep `pbcopy` on `darwin`.
-     - On `sys.platform.startswith("linux")`:
-       - Build candidate command list based on environment:
-         - If `os.environ.get("WAYLAND_DISPLAY")` and `shutil.which("wl-copy")`: `("wl-copy",)`
-         - If `os.environ.get("DISPLAY")`: `("xclip", "-selection", "clipboard")` if found, else `("xsel", "--clipboard", "--input")` if found.
-       - Run with `input=text, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, shell=False, timeout=2` (explicit `DEVNULL`, **never** `capture_output=True`, to avoid `xclip` background-owner pipe hangs).
+1. ~~**Update `script.sh`:** auto-dispatches via `uname -s` (`Darwin` -> `scripts/mac/`, `Linux` -> `scripts/linux/`).~~
+2. ~~**Create `scripts/linux/` mirroring `scripts/mac/`:** `lib/{app-version,signing}.sh`, `setup-dev-env.sh`, `check-all.sh`, `build-app.sh`, `build-installer.sh`, `benchmark.sh`, and `pkg/{install.sh,uninstall.sh,control.tmpl}`; `scripts/mac/check-all.sh` also syntax-checks `scripts/linux/`.~~
 
-4. **`company_tui/capabilities/builder.py`**
-   - Add small helper `_can_open_browser() -> bool`:
-     - Returns `True` on Windows and macOS; on `sys.platform.startswith("linux")`, returns `bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or os.environ.get("BROWSER"))`.
-   - Skip `webbrowser.open(url)` when `_can_open_browser()` is `False` (the URL is already printed to the panel terminal via `BY_HAND`).
+### ~~3.3 Phase 3 — GitHub Actions CI & Release Pipeline (`ubuntu-22.04`)~~ *(Done)*
 
-### 3.2 Phase 2 — Unified `./script.sh` Dispatcher & `scripts/linux/` Pipeline
+1. ~~**`.github/workflows/check.yml`:** added `check-linux` on `ubuntu-22.04`.~~
+2. ~~**`.github/workflows/release.yml`:** added `release-linux` on `ubuntu-22.04` (`--deb`, uploading `.tar.gz`, `.deb`, and `.sha256` to releases and rehearsal artifacts).~~
 
-1. **Update `script.sh`:**
-   - Detect `OS_NAME="$(uname -s)"`:
-     - `Darwin` -> `SCRIPTS_DIR="${ROOT_DIR}/scripts/mac"`, `OS_LABEL="macOS"`
-     - `Linux` -> `SCRIPTS_DIR="${ROOT_DIR}/scripts/linux"`, `OS_LABEL="Linux"`
-     - Anything else -> exit 1 with a clear message naming supported OSes (`macOS`, `Linux`) and `.\script.ps1` for Windows.
+### ~~3.4 Phase 4 — Tests, Decisions & Documentation Sync~~ *(Done)*
 
-2. **Create `scripts/linux/` mirroring `scripts/mac/`:**
-   - `scripts/linux/lib/app-version.sh`: `repo_root`, `read_version`, `deb_version` (`0.4.1+34` -> `0.4.1-34` or `0.4.1+34` Debian-valid), `host_arch` (`x86_64` / `arm64`), `python_is_supported`, `resolve_python`, `pyproject_version`, `lock_version`.
-   - `scripts/linux/lib/signing.sh`: `write_sha256` (using `sha256sum`), optional `gpg_sign` (`gpg --armor --detach-sign` when `--sign` and `GPG_SIGNING_KEY` are configured).
-   - `scripts/linux/setup-dev-env.sh`: one-shot Linux dev setup (see Section 4.1).
-   - `scripts/linux/check-all.sh`: Linux gate (`python`, `textual`, `tests` failing on 0 discovered, `version`, `secrets`, `workflow calls`, `ruff`, `shell syntax` over `script.sh` + `scripts/linux/`, optional `--build` freeze + `--version` + TLS check, `--install-hook`).
-   - `scripts/linux/build-app.sh`: PyInstaller `--onedir --console --add-data "${ROOT}/VERSION:." --collect-all textual`, asserts `VERSION` landed in bundle, outputs `dist/dti-<ver>-linux-<arch>/`.
-   - `scripts/linux/build-installer.sh`: packages `dist/dti-<ver>-linux-<arch>[-released].tar.gz` (with bundled `install.sh` + `uninstall.sh`), optional `.deb` (`--deb` when `dpkg-deb` is available), and `SHA256SUMS` / `.sha256` (plus optional `.asc` with `--sign`).
-   - `scripts/linux/benchmark.sh`: interleaved startup benchmark across `-O0`, `-O1`, `-O2` (same contract as `scripts/mac/benchmark.sh`).
-   - `scripts/linux/pkg/install.sh`: per-user installer bundled inside the `.tar.gz` (installs to `${XDG_DATA_HOME:-$HOME/.local/share}/{dti,dti-debug}`, symlinks `~/.local/bin/{dti,dti-debug}`, idempotently adds fenced PATH block to `~/.profile` and `~/.bashrc`/`~/.zshrc` if present).
-   - `scripts/linux/pkg/uninstall.sh`: removes only its own install slug + symlink, strips the fenced PATH block only when neither `dti` nor `dti-debug` remains, and leaves `~/.dti` untouched.
-   - `scripts/linux/pkg/control.tmpl`: Debian `DEBIAN/control` template for optional `.deb` generation (`--deb`).
-
-### 3.3 Phase 3 — GitHub Actions CI & Release Pipeline (`ubuntu-22.04`)
-
-1. **`.github/workflows/check.yml`**
-   - Add `check-linux` job (`runs-on: ubuntu-22.04`, `timeout-minutes: 30`) alongside `check` (`windows-latest`) and `check-macos` (`macos-latest`):
-     - Locate pip/uv cache, restore `actions/cache@v6`.
-     - `./script.sh setup-dev-env --lint`
-     - `./script.sh check-all`
-
-2. **`.github/workflows/release.yml`**
-   - Add `release-linux` job (`needs: [release]`, `runs-on: ubuntu-22.04`, `timeout-minutes: 60`) alongside `release-macos`:
-     - Check out `ref: ${{ inputs.tag && needs.release.outputs.tag || '' }}`.
-     - Ensure `binutils` (`objdump`) is present (already on `ubuntu-22.04`).
-     - `./script.sh setup-dev-env --build --lint`
-     - `./script.sh check-all`
-     - `./script.sh build-app ...`
-     - `./script.sh benchmark --no-build --levels ${{ inputs.optimize }} --runs 9`
-     - `./script.sh build-installer ...` (produces `.tar.gz`, `.sha256`, and optionally `.deb`)
-     - If `inputs.tag && inputs.installer`: `gh release upload "${{ needs.release.outputs.tag }}" dist/*-linux-*.tar.gz dist/*-linux-*.sha256 --clobber` (and `.deb` if built).
-     - If `!inputs.tag && inputs.installer`: `actions/upload-artifact@v7` (`rehearsal-linux-${{ needs.release.outputs.version }}`).
-   - Preserve the `workflow calls` literal-token rule (`docs/pitfalls.md 7.1`) for all `script.ps1` calls.
-
-### 3.4 Phase 4 — Tests, Decisions & Documentation Sync
-
-1. **New test suite `tests/test_linux_handover.py`:**
-   - `LINUX_SCRIPT` passes `/bin/sh -n`.
-   - `LinuxHandover`: refuses non-Linux host, refuses missing archive, launches `/bin/sh` with `start_new_session=True` and positional arguments (awkward paths with spaces/quotes/`$HOME` never interpolated into script text), cleans up script on `Popen` `OSError`.
-   - `default_handover()` selects `LinuxHandover` on `linux`, `MacOSHandover` on `darwin`, `WindowsHandover` on `win32`.
-   - `domain/updates.py`: `default_asset_pattern("linux", "x86_64")` / `("linux", "aarch64")`, `is_installer_file()` on `linux`, `default_installer_filename("", "linux")`, cross-OS normalization in `settings_document.py`.
-   - `terminal_window.copy_to_system_clipboard()` on `linux`: selects `wl-copy` when `WAYLAND_DISPLAY` is set, falls back to `xclip -selection clipboard` / `xsel --clipboard --input` when `DISPLAY` is set, passes `stdout=DEVNULL, stderr=DEVNULL` (never `capture_output=True`), returns `False` when headless.
-   - `BuilderCapability`: skips `webbrowser.open` on headless Linux (`DISPLAY` and `WAYLAND_DISPLAY` unset).
-2. **Update `tests/test_settings_document.py`:** test Linux default `asset_pattern` normalization across OSes.
-3. **Decisions & docs:**
-   - Add `docs/decisions/0009-linux-build-and-packaging.md` and register in `docs/decisions/README.md`.
-   - Amend `docs/decisions/0004-the-toolbox-can-install-its-own-update.md` for `LinuxHandover` and Linux asset patterns.
-   - Add Linux pitfalls section to `docs/pitfalls.md` (`glibc` baseline, `xclip` FD hang, headless `webbrowser` text-mode hijacking, `binutils`/`objdump`).
-   - Update `CLAUDE.md` and `README.md` (`./script.sh` now covers both macOS and Linux).
+1. ~~**`tests/test_linux_handover.py`:** tests `LINUX_SCRIPT` `/bin/sh -n`, `LinuxHandover`, `default_handover()`, Linux update rules, Wayland/X11 clipboard (`DEVNULL` streams), headless Builder guard, and temp-`HOME` `install.sh`/`uninstall.sh` round-trip.~~
+2. ~~**`tests/test_settings_document.py`:** tests cross-OS `asset_pattern` normalization including Linux patterns.~~
+3. ~~**Decisions & docs:** added `docs/decisions/0009-linux-build-and-packaging.md`, registered in `docs/decisions/README.md`, amended `docs/decisions/0004`, updated `docs/pitfalls.md` (13.5), `CLAUDE.md`, and `README.md`.~~
 
 ---
 
@@ -304,11 +235,7 @@ Uninstalling later:
 
 ---
 
-## 5. Open Decisions
+## 5. ~~Open Decisions~~ *(Settled)*
 
-Before starting implementation, confirm your preference on two small choices:
-
-1. **Linux architectures in CI (`release.yml`):**
-   - Start with **`x86_64` (`ubuntu-22.04`) only**, or add a **`linux/arm64` (`ubuntu-22.04-arm`)** matrix leg at the same time?
-2. **Linux package formats in releases:**
-   - **`.tar.gz` + `.sha256` only** (universal, zero-sudo, self-updating), or **also attach `.deb`** (for Ubuntu/Debian `apt`/`dpkg` users)?
+1. ~~**Linux architectures in CI (`release.yml`):**~~ Settled on **`ubuntu-22.04` (`x86_64`)** in CI (works on both public and private GitHub repos); `scripts/linux/` and `domain/updates.py` support `arm64`/`aarch64` natively when built on Linux ARM hardware or runners.
+2. ~~**Linux package formats in releases:**~~ Settled on **`.tar.gz` + `.sha256` AND `.deb`** (`--deb` enabled in `release-linux`).

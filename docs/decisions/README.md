@@ -18,6 +18,7 @@ are already under "Alternatives rejected".
 | [0006](0006-a-command-may-be-a-place-rather-than-a-run.md) | A command may be a place rather than a run, and the toolbox knows nothing about where | ACCEPTED, amended |
 | [0007](0007-the-interface-is-arranged-in-a-browser.md) | The settings are edited in a browser, and the interface is designed in one | ACCEPTED, amended |
 | [0008](0008-macos-build-and-packaging.md) | macOS builds use one POSIX entry point and per-user `.pkg` + `.tar.gz` packaging | ACCEPTED |
+| [0009](0009-linux-build-and-packaging.md) | Linux builds share `./script.sh` and ship per-user XDG `.tar.gz` + optional `.deb` | ACCEPTED |
 
 Changing behaviour a record describes means updating it in the same change, or writing the
 superseding one. A record still arguing for the old behaviour is worse than no record.

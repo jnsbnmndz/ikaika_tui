@@ -1,5 +1,5 @@
 # Builds, and on request tags and publishes. Every step calls script.ps1 (Windows) or
-# script.sh (macOS) rather than restating it in YAML, so there is one answer to what a
+# script.sh (macOS/Linux) rather than restating it in YAML, so there is one answer to what a
 # release is and it can be rehearsed locally.
 #
 # `tag` is OFF by default, which makes a default run a rehearsal: the gate, a real signed
@@ -35,7 +35,7 @@ on:
         required: true
         default: false
       installer:
-        description: 'Also wrap the frozen app in the platform installer (NSIS on Windows, .pkg + .tar.gz on macOS)'
+        description: 'Also wrap the frozen app in the platform installer (NSIS on Windows, .pkg + .tar.gz on macOS, .tar.gz + .deb on Linux)'
         type: boolean
         required: true
         default: true
@@ -398,5 +398,101 @@ jobs:
           path: |
             dist/*-macos-*.pkg
             dist/*-macos-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  release-linux:
+    needs: [release]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && needs.release.outputs.tag || '' }}
+          fetch-depth: 0
+
+      - name: Locate the caches
+        id: caches
+        shell: bash
+        run: |
+          source scripts/linux/lib/app-version.sh
+          py="$(resolve_python || true)"
+          pip_dir=""
+          py_ver="unknown"
+          if [ -n "$py" ]; then
+            pip_dir="$("$py" -m pip cache dir 2>/dev/null || true)"
+            py_ver="$("$py" -c 'import sys; sys.stdout.write(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || printf 'unknown')"
+          fi
+          printf 'pip=%s\n' "$pip_dir" >> "$GITHUB_OUTPUT"
+          printf 'python=%s\n' "$py_ver" >> "$GITHUB_OUTPUT"
+          printf 'pyinstaller=%s/.cache/pyinstaller\n' "$HOME" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the downloads
+        if: ${{ steps.caches.outputs.pip != '' }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.caches.outputs.pip }}
+          key: pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-
+            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
+
+      - name: Cache the PyInstaller build cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.caches.outputs.pyinstaller }}
+          key: pyinstaller-${{ runner.os }}-py${{ steps.caches.outputs.python }}-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          restore-keys: |
+            pyinstaller-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
+
+      - name: Set up the environment
+        shell: bash
+        run: ./script.sh setup-dev-env --build --lint
+
+      - name: Check everything
+        shell: bash
+        run: ./script.sh check-all
+
+      - name: Build the app
+        shell: bash
+        run: ./script.sh build-app ${{ inputs.released && '--released' || '' }} ${{ inputs.clean && '--clean' || '' }} --optimize ${{ inputs.optimize }} ${{ inputs.python && format('--python {0}', inputs.python) || '' }}
+
+      - name: Benchmark startup
+        shell: bash
+        run: ./script.sh benchmark --no-build --levels ${{ inputs.optimize }} --runs 9
+
+      - name: Build the installer
+        if: ${{ inputs.installer }}
+        shell: bash
+        run: ./script.sh build-installer --deb ${{ inputs.released && '--released' || '' }}
+
+      - name: Upload Linux assets to the release
+        if: ${{ inputs.tag && inputs.installer }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          assets=(dist/*-linux-*.tar.gz dist/*-linux-*.tar.gz.sha256 dist/*.deb dist/*.deb.sha256)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            printf 'No Linux assets in dist to upload.\n' >&2
+            exit 1
+          fi
+          gh release upload "${{ needs.release.outputs.tag }}" "${assets[@]}" --clobber
+
+      - name: Keep the Linux build from a rehearsal
+        if: ${{ !inputs.tag && inputs.installer }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rehearsal-linux-${{ needs.release.outputs.version }}
+          path: |
+            dist/*-linux-*.tar.gz
+            dist/*-linux-*.tar.gz.sha256
+            dist/*.deb
+            dist/*.deb.sha256
           if-no-files-found: error
           retention-days: 14

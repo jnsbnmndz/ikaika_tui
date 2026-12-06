@@ -645,3 +645,16 @@ when no Developer ID is configured. Per-user `.pkg` installers require
 in `MacOSHandover`, and `preinstall` removal of the old directory so stale `_internal/`
 files never survive an upgrade.
 
+### 13.5 Linux freezes bind the host `glibc`, `xclip` hangs captured pipes, and headless `webbrowser` hijacks Textual
+
+PyInstaller does not bundle `libc.so.6`: a binary frozen on `ubuntu-24.04` (`glibc 2.39`)
+fails on Ubuntu 22.04 LTS, Debian 12, and RHEL 9. Linux CI therefore builds on
+`ubuntu-22.04`, requires `binutils` (`objdump`), and prints the maximum required
+`GLIBC_2.x` symbol version. On X11, `xclip` forks a background clipboard owner inheriting
+open stdout/stderr pipes — running it with `capture_output=True` hangs until timeout, so
+`copy_to_system_clipboard()` passes `stdout=DEVNULL, stderr=DEVNULL`. On headless Linux
+or SSH sessions with neither `DISPLAY` nor `WAYLAND_DISPLAY`, Python's `webbrowser.open()`
+can launch a text-mode browser (`lynx`/`w3m`) directly on top of Textual; `BuilderCapability`
+checks for a display or explicit `BROWSER` before calling it.
+
+
