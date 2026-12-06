@@ -357,24 +357,24 @@ jobs:
 
       - name: Set up the environment
         shell: bash
-        run: ./script.sh setup-dev-env --build --lint
+        run: bash ./script.sh setup-dev-env --build --lint
 
       - name: Check everything
         shell: bash
-        run: ./script.sh check-all
+        run: bash ./script.sh check-all
 
       - name: Build the app
         shell: bash
-        run: ./script.sh build-app ${{ inputs.released && '--released' || '' }} ${{ inputs.clean && '--clean' || '' }} --optimize ${{ inputs.optimize }} ${{ inputs.python && format('--python {0}', inputs.python) || '' }}
+        run: bash ./script.sh build-app ${{ inputs.released && '--released' || '' }} ${{ inputs.clean && '--clean' || '' }} --optimize ${{ inputs.optimize }} ${{ inputs.python && format('--python {0}', inputs.python) || '' }}
 
       - name: Benchmark startup
         shell: bash
-        run: ./script.sh benchmark --no-build --levels ${{ inputs.optimize }} --runs 9
+        run: bash ./script.sh benchmark --no-build --levels ${{ inputs.optimize }} --runs 9
 
       - name: Build the installer
         if: ${{ inputs.installer }}
         shell: bash
-        run: ./script.sh build-installer ${{ inputs.released && '--released' || '' }}
+        run: bash ./script.sh build-installer ${{ inputs.released && '--released' || '' }}
 
       - name: Upload macOS assets to the release
         if: ${{ inputs.tag && inputs.installer }}
@@ -451,24 +451,24 @@ jobs:
 
       - name: Set up the environment
         shell: bash
-        run: ./script.sh setup-dev-env --build --lint
+        run: bash ./script.sh setup-dev-env --build --lint
 
       - name: Check everything
         shell: bash
-        run: ./script.sh check-all
+        run: bash ./script.sh check-all
 
       - name: Build the app
         shell: bash
-        run: ./script.sh build-app ${{ inputs.released && '--released' || '' }} ${{ inputs.clean && '--clean' || '' }} --optimize ${{ inputs.optimize }} ${{ inputs.python && format('--python {0}', inputs.python) || '' }}
+        run: bash ./script.sh build-app ${{ inputs.released && '--released' || '' }} ${{ inputs.clean && '--clean' || '' }} --optimize ${{ inputs.optimize }} ${{ inputs.python && format('--python {0}', inputs.python) || '' }}
 
       - name: Benchmark startup
         shell: bash
-        run: ./script.sh benchmark --no-build --levels ${{ inputs.optimize }} --runs 9
+        run: bash ./script.sh benchmark --no-build --levels ${{ inputs.optimize }} --runs 9
 
       - name: Build the installer
         if: ${{ inputs.installer }}
         shell: bash
-        run: ./script.sh build-installer --deb ${{ inputs.released && '--released' || '' }}
+        run: bash ./script.sh build-installer --deb ${{ inputs.released && '--released' || '' }}
 
       - name: Upload Linux assets to the release
         if: ${{ inputs.tag && inputs.installer }}

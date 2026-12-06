@@ -104,11 +104,11 @@ jobs:
 
       - name: Set up the environment
         shell: bash
-        run: ./script.sh setup-dev-env --lint
+        run: bash ./script.sh setup-dev-env --lint
 
       - name: Check everything
         shell: bash
-        run: ./script.sh check-all
+        run: bash ./script.sh check-all
 
   check-linux:
     runs-on: ubuntu-22.04
@@ -144,8 +144,8 @@ jobs:
 
       - name: Set up the environment
         shell: bash
-        run: ./script.sh setup-dev-env --lint
+        run: bash ./script.sh setup-dev-env --lint
 
       - name: Check everything
         shell: bash
-        run: ./script.sh check-all
+        run: bash ./script.sh check-all
