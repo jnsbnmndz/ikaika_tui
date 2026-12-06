@@ -672,5 +672,20 @@ directly (`/` -> `/Library/Application Support/...` + `/usr/local/bin/...`; `/Us
 -> `~/Library/Application Support/...` + `~/.local/bin/...`), and per-user installs add the
 fenced PATH block to both `~/.zprofile` and `~/.zshrc`.
 
+### 13.7 Dot-sourcing `$script:Var` in PowerShell clobbers a caller's `param($Var)`
+
+`scripts/setup-signing.ps1` declares `param([string]$Publisher = '')` and dot-sources
+`scripts/lib/signing.ps1`, which set `$script:Publisher = 'CN=Developer Toolbox Inventory, O=DTI'`.
+Dot-sourcing runs in the caller's script scope, overwriting `$Publisher` from `''` to a
+non-empty string on every invocation — so `if ($Publisher)` ran unconditionally and rewrote
+the committed `.dti_configs/share.env` with Windows CRLF via `[IO.File]::WriteAllLines`,
+tripping `bump-version`'s dirty-tree check in `release.yml` once `.gitattributes` enforced
+`eol=lf`.
+
+**Rule.** Library defaults dot-sourced into scripts use a distinct name (`$script:DefaultPublisher`)
+that cannot collide with caller parameters, and `Set-EnvValue` writes LF via `WriteAllText`
+matching `.gitattributes`.
+
+
 
 
