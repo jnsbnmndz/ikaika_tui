@@ -54,6 +54,7 @@ locally.
 ./script.sh build-app                     # freeze (ad-hoc signed on macOS; GLIBC check on Linux)
 ./script.sh benchmark                     # time startup across bytecode levels
 ./script.sh build-installer               # macOS: .pkg + .tar.gz; Linux: .tar.gz + .sha256 (+ --deb)
+./script.sh verify-linux --start-docker   # macOS: run the full Linux pipeline inside ubuntu:22.04 Docker
 ```
 
 A debug build is a **separate install**, not a replacement: directory, Add/Remove entry,

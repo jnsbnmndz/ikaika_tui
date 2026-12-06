@@ -227,7 +227,7 @@ if [ "$BUILD" -eq 1 ]; then
     printf '  %-14s %s\n' 'pyinstaller:' "${PYI_VER:-missing}"
 fi
 
-for tool in objdump tar sha256sum dpkg-deb wl-copy xclip xsel git node npm; do
+for tool in objdump tar sha256sum dpkg-deb wl-copy xclip xsel docker act git node npm; do
     loc="$(command -v "$tool" 2>/dev/null || true)"
     if [ -n "$loc" ]; then
         printf '  %-14s %s\n' "${tool}:" "$loc"

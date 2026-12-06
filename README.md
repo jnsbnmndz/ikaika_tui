@@ -339,6 +339,7 @@ On macOS and Linux, `./script.sh` mirrors the same entry point (`docs/decisions/
 ./script.sh build-app                     # freeze (ad-hoc signed on macOS; GLIBC check on Linux)
 ./script.sh benchmark                     # time startup across bytecode levels
 ./script.sh build-installer               # macOS: .pkg + .tar.gz; Linux: .tar.gz + .sha256 (+ --deb)
+./script.sh verify-linux --start-docker   # macOS: verify the full Linux pipeline inside ubuntu:22.04 Docker
 ```
 
 ### The build number comes from the tags

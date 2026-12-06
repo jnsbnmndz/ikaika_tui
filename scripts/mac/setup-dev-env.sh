@@ -3,10 +3,10 @@
 #
 #     ./script.sh setup-dev-env [--clean] [--python 3.13] [--no-build] [--no-lint] [--no-hook] [--no-brew]
 #
-# With no selective flags (--build / --lint), installs uv (via Homebrew if missing), creates a
-# macOS .venv (replacing any Windows .venv), installs company_tui + ruff + PyInstaller, wires
-# the pre-push git hook, and checks macOS packaging tools. Selective flags (--lint, --build)
-# stay supported for fast CI jobs.
+# With no selective flags (--build / --lint), installs uv (via Homebrew if missing) and act
+# (when Docker is present), creates a macOS .venv (replacing any Windows .venv), installs
+# company_tui + ruff + PyInstaller, wires the pre-push git hook, and checks macOS/Docker tools.
+# Selective flags (--lint, --build) stay supported for fast CI jobs.
 
 set -euo pipefail
 
@@ -51,11 +51,11 @@ while [ "$#" -gt 0 ]; do
     ./script.sh setup-dev-env [options]
 
   Default (no selective flags)
-    1. Installs uv via Homebrew if missing (skip with --no-brew)
+    1. Installs uv (and act when Docker is installed) via Homebrew if missing (skip with --no-brew)
     2. Creates a macOS .venv (auto-replaces a Windows .venv if present)
     3. Installs company_tui (editable), ruff (locked dev version), and PyInstaller
     4. Installs the git pre-push hook (./script.sh check-all; skip with --no-hook)
-    5. Verifies Apple packaging tools (pkgbuild, productbuild, codesign, xcrun)
+    5. Verifies Apple packaging tools, Docker daemon status, and GitHub Actions (act)
 
   Options
     --clean         recreate .venv from scratch
@@ -63,7 +63,7 @@ while [ "$#" -gt 0 ]; do
     --no-build      skip PyInstaller installation
     --no-lint       skip ruff installation
     --no-hook       skip installing the git pre-push hook
-    --no-brew       do not run `brew install uv` if uv is missing
+    --no-brew       do not run Homebrew installs (uv, act)
     --build         selective mode: install build tools (used by CI)
     --lint          selective mode: install lint tools (used by CI)
 
@@ -109,6 +109,27 @@ find_uv() {
     return 1
 }
 
+find_docker() {
+    local candidate
+    if command -v docker >/dev/null 2>&1; then
+        command -v docker
+        return 0
+    fi
+    for candidate in \
+        /Applications/Docker.app/Contents/Resources/bin/docker \
+        /usr/local/bin/docker \
+        /opt/homebrew/bin/docker \
+        "${HOME}/.docker/bin/docker" \
+        "${HOME}/.orbstack/bin/docker"
+    do
+        if [ -x "$candidate" ]; then
+            printf '%s' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
 printf '\n[1/5] Workspace: %s\n' "$ROOT"
 
 if [ "$CLEAN" -eq 1 ] && [ -d "$VENV" ]; then
@@ -120,6 +141,7 @@ elif [ -d "$VENV" ] && [ ! -x "$VENV_PY" ] && [ -d "${VENV}/Scripts" ]; then
 fi
 
 UV_BIN="$(find_uv || true)"
+DOCKER_BIN="$(find_docker || true)"
 if [ -z "$UV_BIN" ] && [ "$ENSURE_UV" -eq 1 ]; then
     if command -v brew >/dev/null 2>&1; then
         printf '[2/5] Installing uv via Homebrew...\n'
@@ -132,6 +154,13 @@ elif [ -n "$UV_BIN" ]; then
     printf '[2/5] uv: %s (%s)\n' "$UV_BIN" "$("$UV_BIN" --version)"
 else
     printf '[2/5] Using system Python (uv skipped)\n'
+fi
+
+if [ -n "$DOCKER_BIN" ] && [ "$ENSURE_UV" -eq 1 ] && ! command -v act >/dev/null 2>&1; then
+    if command -v brew >/dev/null 2>&1; then
+        printf '  Installing act (local GitHub Actions runner for Docker)...\n'
+        brew install act
+    fi
 fi
 
 if [ -n "$UV_BIN" ]; then
@@ -224,6 +253,23 @@ for tool in pkgbuild productbuild codesign xcrun git node npm; do
     fi
 done
 
+if [ -n "$DOCKER_BIN" ]; then
+    if "$DOCKER_BIN" info >/dev/null 2>&1; then
+        printf '  %-14s %s (daemon running)\n' 'docker:' "$DOCKER_BIN"
+    else
+        printf '  %-14s %s (daemon stopped - run: open -a Docker)\n' 'docker:' "$DOCKER_BIN"
+    fi
+else
+    printf '  %-14s missing\n' 'docker:'
+fi
+
+ACT_BIN="$(command -v act 2>/dev/null || true)"
+if [ -n "$ACT_BIN" ]; then
+    printf '  %-14s %s\n' 'act:' "$ACT_BIN"
+else
+    printf '  %-14s missing (brew install act)\n' 'act:'
+fi
+
 if ! xcode-select -p >/dev/null 2>&1; then
     printf '\n  Xcode Command Line Tools not found. Install with:\n    xcode-select --install\n'
 fi
@@ -232,5 +278,11 @@ printf '\n  Run app:     %s\n' "$( [ -n "$UV_BIN" ] && printf 'uv run --no-sync 
 printf '  Check all:   ./script.sh check-all\n'
 if [ "$BUILD" -eq 1 ]; then
     printf '  Build Mac:   ./script.sh build-app && ./script.sh build-installer\n'
+fi
+if [ -n "$DOCKER_BIN" ]; then
+    printf '  Verify Linux: ./script.sh verify-linux --start-docker\n'
+fi
+if [ -n "$ACT_BIN" ]; then
+    printf '  Local GHA:   act -j check-linux --container-architecture linux/amd64\n'
 fi
 printf '\n'
