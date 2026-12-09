@@ -454,8 +454,9 @@ does it through .NET, User scope only.
 
 On macOS, `./script.sh build-installer` produces a per-user `.pkg` (`enable_currentUserHome`)
 and a portable `.tar.gz` — installing under `~/Library/Application Support/dti` (or
-`dti-debug`) with a symlink in `~/.local/bin` and a fenced PATH block in `~/.zprofile` and
-`~/.zshrc`, requiring no administrator prompt and preserving release/debug isolation
+`dti-debug`) with a symlink in `~/.local/bin` and a fenced PATH block in every detected shell
+(`~/.profile`, `zsh`, `bash`, `ksh`/`mksh`, `csh`/`tcsh`, `fish`, `pwsh`, `nu`, `elvish`,
+`xonsh`), requiring no administrator prompt and preserving release/debug isolation
 (`docs/decisions/0008`). Ad-hoc signed macOS releases downloaded via `curl` and installed
 with `installer -pkg <file>.pkg -target CurrentUserHomeDirectory` avoid browser Gatekeeper
 quarantine automatically; each GitHub Release includes the copy-pasteable `curl` install
@@ -463,7 +464,8 @@ command for macOS and Linux.
 
 On Linux, `./script.sh build-installer` produces a per-user `.tar.gz` (with bundled
 `install.sh` / `uninstall.sh` targeting `~/.local/share/dti` or `dti-debug` and
-`~/.local/bin`), a `.sha256` checksum, and an optional `.deb` (`--deb`, `docs/decisions/0009`).
+`~/.local/bin`, configuring PATH for every detected shell), a `.sha256` checksum, and an
+optional `.deb` (`--deb`, `docs/decisions/0009`).
 
 ### Updating itself
 

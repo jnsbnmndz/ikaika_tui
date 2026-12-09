@@ -292,6 +292,91 @@ class LinuxInstallerTemplates(unittest.TestCase):
             )
             self.assertTrue((store / "dti.toml").is_file())
 
+    def test_install_and_uninstall_cover_every_available_shell(self):
+        if sys.platform == "win32":
+            self.skipTest("POSIX installer templates run on Unix hosts")
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            fake_home = root / "home"
+            fake_home.mkdir()
+            (fake_home / ".bash_profile").write_text("# existing\n", encoding="utf-8")
+            (fake_home / ".tcshrc").write_text("# existing\n", encoding="utf-8")
+
+            fake_bin = root / "fake_shells"
+            fake_bin.mkdir()
+            for shell_name in (
+                "bash", "zsh", "ksh", "mksh", "csh", "tcsh",
+                "fish", "pwsh", "nu", "elvish", "xonsh",
+            ):
+                stub = fake_bin / shell_name
+                stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                stub.chmod(0o755)
+
+            stage = root / "stage"
+            stage.mkdir()
+            binary = stage / "dti-debug"
+            binary.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+            binary.chmod(0o755)
+
+            pkg_dir = REPO_ROOT / "scripts" / "linux" / "pkg"
+            for name in ("install.sh", "uninstall.sh"):
+                text = (pkg_dir / name).read_text(encoding="utf-8")
+                text = text.replace("__INSTALL_SLUG__", "dti-debug").replace(
+                    "__COMMAND__", "dti-debug"
+                )
+                target = stage / name
+                target.write_text(text, encoding="utf-8")
+                target.chmod(0o755)
+
+            bash_bin = shutil.which("bash") or "/bin/bash"
+            env = {
+                "HOME": str(fake_home),
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+            }
+
+            for _ in range(2):
+                install = subprocess.run(
+                    [bash_bin, str(stage / "install.sh")],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(0, install.returncode, install.stderr)
+
+            expected_files = [
+                fake_home / ".profile",
+                fake_home / ".bashrc",
+                fake_home / ".bash_profile",
+                fake_home / ".zprofile",
+                fake_home / ".zshrc",
+                fake_home / ".kshrc",
+                fake_home / ".mkshrc",
+                fake_home / ".cshrc",
+                fake_home / ".tcshrc",
+                fake_home / ".config" / "powershell" / "profile.ps1",
+                fake_home / ".config" / "nushell" / "env.nu",
+                fake_home / ".config" / "elvish" / "rc.elv",
+                fake_home / ".config" / "xonsh" / "rc.xsh",
+            ]
+            fish_dropin = fake_home / ".config" / "fish" / "conf.d" / "dti.fish"
+            self.assertTrue(fish_dropin.is_file())
+            self.assertIn("fish_add_path", fish_dropin.read_text(encoding="utf-8"))
+            for profile in expected_files:
+                self.assertTrue(profile.is_file(), f"missing {profile}")
+                content = profile.read_text(encoding="utf-8")
+                self.assertEqual(1, content.count("# >>> dti PATH >>>"), f"bad marker count in {profile}")
+
+            uninstall = subprocess.run(
+                [bash_bin, str(fake_home / ".local" / "share" / "dti-debug" / "uninstall.sh")],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, uninstall.returncode, uninstall.stderr)
+            self.assertFalse(fish_dropin.exists())
+            for profile in expected_files:
+                self.assertNotIn("# >>> dti PATH >>>", profile.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

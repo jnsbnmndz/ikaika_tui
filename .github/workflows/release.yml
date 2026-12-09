@@ -604,11 +604,11 @@ jobs:
             printf '  && installer -pkg /tmp/%s.pkg -target CurrentUserHomeDirectory \\\n' "$cmd_name"
             printf '  && rm -f /tmp/%s.pkg\n' "$cmd_name"
             printf '```\n\n'
-            printf 'Then open a new terminal (or `source ~/.zshrc`) and run `%s`.\n' "$cmd_name"
-            printf '*(If downloaded in a browser instead, clear quarantine first: `xattr -dr com.apple.quarantine ~/Downloads/%s`.)*\n\n' "${mac_pkg:-dti-macos.pkg}"
+            printf 'Then open a new terminal (or reload your shell profile) and run `%s`.\n' "$cmd_name"
+            printf '*(PATH is added automatically for every detected shell: `zsh`, `bash`, `sh`/`dash`, `ksh`/`mksh`, `csh`/`tcsh`, `fish`, `pwsh`, `nu`, `elvish`, `xonsh`. If downloaded in a browser instead, clear quarantine first: `xattr -dr com.apple.quarantine ~/Downloads/%s`.)*\n\n' "${mac_pkg:-dti-macos.pkg}"
 
             printf '#### Linux (`x86_64`, built on Ubuntu 22.04 / `glibc 2.35`)\n'
-            printf 'Per-user install under `~/.local/share` and `~/.local/bin` (no `sudo`):\n\n'
+            printf 'Per-user install under `~/.local/share` and `~/.local/bin` (no `sudo`; configures PATH for every detected shell):\n\n'
             printf '```sh\n'
             printf 'curl -fL -o /tmp/%s.tar.gz \\\n' "$cmd_name"
             printf '  "%s/%s" \\\n' "$dl_base" "$enc_linux_tar"

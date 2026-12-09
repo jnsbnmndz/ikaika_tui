@@ -1,5 +1,7 @@
 """macOS update handover, platform-aware update rules, POSIX terminal restore, and script preview."""
 
+import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -28,6 +30,8 @@ from company_tui.infrastructure.handover import (
     WindowsHandover,
     default_handover,
 )
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class MacOSHandoverBehavior(unittest.TestCase):
@@ -197,6 +201,130 @@ class ScriptCommandPreview(unittest.TestCase):
             after_success=("pwsh", "-File", "script.ps1", "check-all"),
         )
         self.assertEqual(r".\script.ps1 build/check", command_preview(action, {}))
+
+
+class MacOSInstallerTemplates(unittest.TestCase):
+    """Per-user macOS postinstall.sh and uninstall.sh cover all detected shells cleanly."""
+
+    def test_postinstall_and_uninstall_cover_every_available_shell(self):
+        if sys.platform == "win32":
+            self.skipTest("POSIX installer templates run on Unix hosts")
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            fake_home = root / "home"
+            fake_home.mkdir()
+            store = fake_home / ".dti"
+            store.mkdir()
+            (store / "dti.toml").write_text("# kept\n", encoding="utf-8")
+            (fake_home / ".bash_profile").write_text("# existing\n", encoding="utf-8")
+            (fake_home / ".tcshrc").write_text("# existing\n", encoding="utf-8")
+
+            install_dir = fake_home / "Library" / "Application Support" / "dti-debug"
+            install_dir.mkdir(parents=True)
+            binary = install_dir / "dti-debug"
+            binary.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+            binary.chmod(0o755)
+
+            fake_bin = root / "fake_shells"
+            fake_bin.mkdir()
+            for shell_name in (
+                "bash", "zsh", "ksh", "mksh", "csh", "tcsh",
+                "fish", "pwsh", "nu", "elvish", "xonsh",
+            ):
+                stub = fake_bin / shell_name
+                stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                stub.chmod(0o755)
+
+            pkg_dir = REPO_ROOT / "scripts" / "mac" / "pkg"
+            scripts_dir = root / "scripts"
+            scripts_dir.mkdir()
+            postinstall = scripts_dir / "postinstall.sh"
+            uninstall = install_dir / "uninstall.sh"
+            for src, dst in ((pkg_dir / "postinstall.sh", postinstall), (pkg_dir / "uninstall.sh", uninstall)):
+                text = src.read_text(encoding="utf-8")
+                text = text.replace("__INSTALL_SLUG__", "dti-debug").replace("__COMMAND__", "dti-debug")
+                dst.write_text(text, encoding="utf-8")
+                dst.chmod(0o755)
+
+            bash_bin = shutil.which("bash") or "/bin/bash"
+            env = {
+                "HOME": str(fake_home),
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+            }
+
+            for _ in range(2):
+                res = subprocess.run(
+                    [bash_bin, str(postinstall), "pkg", str(fake_home)],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(0, res.returncode, res.stderr)
+
+            expected_files = [
+                fake_home / ".profile",
+                fake_home / ".zprofile",
+                fake_home / ".zshrc",
+                fake_home / ".bashrc",
+                fake_home / ".bash_profile",
+                fake_home / ".kshrc",
+                fake_home / ".mkshrc",
+                fake_home / ".cshrc",
+                fake_home / ".tcshrc",
+                fake_home / ".config" / "powershell" / "profile.ps1",
+                fake_home / "Library" / "Application Support" / "nushell" / "env.nu",
+                fake_home / ".config" / "elvish" / "rc.elv",
+                fake_home / ".config" / "xonsh" / "rc.xsh",
+            ]
+            fish_dropin = fake_home / ".config" / "fish" / "conf.d" / "dti.fish"
+            self.assertTrue(fish_dropin.is_file())
+            self.assertIn("fish_add_path", fish_dropin.read_text(encoding="utf-8"))
+            for profile in expected_files:
+                self.assertTrue(profile.is_file(), f"missing {profile}")
+                content = profile.read_text(encoding="utf-8")
+                self.assertEqual(1, content.count("# >>> dti PATH >>>"), f"bad marker count in {profile}")
+
+            for sh_path, rc in (
+                ("/bin/sh", fake_home / ".profile"),
+                ("/bin/dash", fake_home / ".profile"),
+                ("/bin/bash", fake_home / ".bashrc"),
+                ("/bin/zsh", fake_home / ".zshrc"),
+                ("/bin/ksh", fake_home / ".kshrc"),
+            ):
+                if not Path(sh_path).is_file():
+                    continue
+                probe = subprocess.run(
+                    [sh_path, "-c", f'. "{rc}" && command -v dti-debug'],
+                    env={"HOME": str(fake_home), "PATH": "/usr/bin:/bin"},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(0, probe.returncode, f"{sh_path}: {probe.stderr}")
+                self.assertEqual(str(fake_home / ".local" / "bin" / "dti-debug"), probe.stdout.strip())
+
+            for csh_path in ("/bin/csh", "/bin/tcsh"):
+                if not Path(csh_path).is_file():
+                    continue
+                probe = subprocess.run(
+                    [csh_path, "-f", "-c", f'source "{fake_home / ".cshrc"}" && which dti-debug'],
+                    env={"HOME": str(fake_home), "PATH": "/usr/bin:/bin"},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(0, probe.returncode, f"{csh_path}: {probe.stderr}")
+                self.assertEqual(str(fake_home / ".local" / "bin" / "dti-debug"), probe.stdout.strip())
+
+            rem = subprocess.run(
+                [bash_bin, str(uninstall)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, rem.returncode, rem.stderr)
+            self.assertFalse(fish_dropin.exists())
+            for profile in expected_files:
+                self.assertNotIn("# >>> dti PATH >>>", profile.read_text(encoding="utf-8"))
+            self.assertTrue((store / "dti.toml").is_file())
 
 
 if __name__ == "__main__":
