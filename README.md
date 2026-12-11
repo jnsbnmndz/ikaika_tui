@@ -1,19 +1,28 @@
 # Developer Toolbox Inventory
 
 A scalable Python terminal application for development workflows. It scaffolds projects,
-builds and deploys them, runs a project's own commands, and maintains itself.
+builds and deploys them, runs a project's own commands, and maintains itself — shipped as
+`dti` (`company_tui`) with one third-party runtime dependency (`textual`).
 
-The version is not written here — it lives in `VERSION` at the repository root, one line,
-`x.y.z+n`, read by `presentation/branding.py`. A version quoted in a README is one that
-goes stale. Every name the product answers to lives in `domain/naming.py`, derived from
-`APP_SLUG`.
+**Architecture map:** [gitdiagram.com/jnsbnmndz/ikaika_tui](https://gitdiagram.com/jnsbnmndz/ikaika_tui)
+shows the full module graph and call boundaries before you open a file.
 
-`python -m company_tui` opens an interactive [Textual](https://textual.textualize.io/) UI:
-card menus, a themed frame, tabbed run panels. `list` and `doctor` stay plain, synchronous,
-scriptable stdout with no terminal takeover.
+## Where to start as a contributor
 
-**`CLAUDE.md` is the guide for working in this repository.** `docs/decisions/` is why the
-architecture is what it is, and `docs/pitfalls.md` is what has actually gone wrong.
+- **Two consoles, one execution path.** `python -m company_tui` opens the interactive
+  [Textual](https://textual.textualize.io/) UI (`TuiConsole`); `list`, `doctor`, and `check`
+  run through `PlainConsole` as plain, synchronous, scriptable stdout with no terminal
+  takeover and no `textual` import cost.
+- **Project-driven commands via `dti.script.json`.** Any target workspace can declare its own
+  commands, arguments, and optional `@dti:` interactive list or two-pane browser streams in
+  `dti.script.json`, while workspace-scoped settings live in `dti.toml`.
+- **Single source of truth for identity and versioning.** The version lives in `VERSION` at
+  the repository root (`x.y.z+n`, read by `presentation/branding.py` — never hardcoded here).
+  Every product name, CLI alias, and install slug derives from `APP_SLUG` in
+  `domain/naming.py`.
+- **Read these before changing behavior.** **`CLAUDE.md`** sets the working rules for this
+  repository, **`docs/decisions/`** records why boundaries and protocols were chosen, and
+  **`docs/pitfalls.md`** documents the failure modes that already bit once.
 
 ## Run
 
