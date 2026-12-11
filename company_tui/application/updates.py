@@ -20,11 +20,12 @@ from company_tui.domain.updates import (
     UpdateState,
     UpdateStatePort,
     choose,
+    default_installer_filename,
     due,
     parse_version,
 )
 
-SWEEPABLE = frozenset({".exe", ".part"})
+SWEEPABLE = frozenset({".exe", ".pkg", ".dmg", ".tgz", ".gz", ".part"})
 """The only suffixes `_discard` will delete."""
 
 CACHE_DIRECTORY = "updates"
@@ -160,7 +161,7 @@ class UpdateWatch:
     async def _fetch(self, release: Release) -> Path | None:
         if not release.asset_url:
             return None
-        name = release.asset_name or f"{release.tag}-setup.exe"
+        name = release.asset_name or default_installer_filename(release.tag)
         target = self._cache / _safe_name(name)
         try:
             self._cache.mkdir(parents=True, exist_ok=True)
@@ -183,4 +184,4 @@ class UpdateWatch:
 def _safe_name(name: str) -> str:
     """An asset's name reduced to something that is only ever a filename."""
     cleaned = name.replace("\\", "/").rsplit("/", 1)[-1].strip()
-    return cleaned or "update-setup.exe"
+    return cleaned or default_installer_filename()

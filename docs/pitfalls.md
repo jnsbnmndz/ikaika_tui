@@ -594,3 +594,113 @@ path. Never leave `stdin` unsaid in a program that owns a terminal: the default 
 opposite of what it reads like. A command that legitimately wants input gets a pipe and a
 protocol, which here is what a `ListView` already is. And test it by **what the child can
 read**, not by what the launch code looks like.
+
+---
+
+## 13. Settings forms, state preservation, and macOS packaging
+
+### 13.1 Building a fresh `Settings(...)` on save wipes everything that form does not edit
+
+`SettingsCapability._save()` constructed a fresh `Settings(...)` with only scaffold and
+pack fields, dropping `updates`, `layout`, and `[experimental]` back to defaults;
+`AdvancedCapability._save()` likewise omitted `layout`, and `SettingsCapability` dropped
+any template/script stack key not currently registered in `TemplatePackRegistry`.
+
+**Rule.** Every capability that saves `Settings` starts from `current = self._config.settings()`,
+merges changes onto `current` via `dataclasses.replace(current, ...)`, and merges per-pack
+mappings instead of replacing them wholesale.
+
+### 13.2 Blanking `OptionKind.CHOICE` breaks mandatory settings dropdowns
+
+`RunSession.load()` intentionally blanks `OptionKind.CHOICE` so script-action CLI flags
+stay omitted unless explicitly picked (`tests/test_form_parity.py`). Applied blindly to
+settings forms (`Save to`, `Channel`, `Action`), every dropdown opened blank — and saving
+`Advanced` without re-picking `Channel` passed `""` into `_channel_named`, silently
+resetting `any` or `prerelease` back to `official`.
+
+**Rule.** Mandatory settings choices declare `allow_blank=False` on `Option` (honored by
+both `RunSession.load` and `RunScreen`'s `Select`), and `_channel_named` falls back to the
+current channel rather than a hardcoded constant.
+
+### 13.3 `FieldToggle` must read `session.values`, and re-running a settings panel must refresh it
+
+`RunScreen` initialized `FieldToggle(value=bool(option.default))`, ignoring
+`session.values[option.key]`, so switching tabs or re-opening a form painted the checkbox
+wrong even when the session held the updated answer. On "Run again", `open_run_panel` also
+discarded freshly built options — keeping stale `Reading now` paths and leaving one-shot
+checkboxes (`Reset these to defaults`, `Re-clone scripts`, `Overwrite`) ticked.
+
+**Rule.** `FieldToggle` initializes from `session.values.get(option.key, option.default)`.
+One-shot toggles declare `transient=True`, and re-opening an existing session runs
+`RunSession.refresh_options()` and rebuilds the form when option metadata or defaults
+changed.
+
+### 13.4 macOS freezes need POSIX `--add-data`, ad-hoc signing, and `CurrentUserHomeDirectory`
+
+PyInstaller's `--add-data` uses `:` on macOS (passing `;` silently breaks `VERSION`
+bundling). On Apple Silicon, unsigned `arm64` Mach-O binaries are terminated by the kernel
+with `SIGKILL`, so `build-app.sh` always ad-hoc signs every Mach-O binary (`codesign -s -`)
+when no Developer ID is configured. Per-user `.pkg` installers require
+`enable_currentUserHome="true"` in `distribution.xml`, `-target CurrentUserHomeDirectory`
+in `MacOSHandover`, and `preinstall` removal of the old directory so stale `_internal/`
+files never survive an upgrade.
+
+### 13.5 Linux freezes bind the host `glibc`, `xclip` hangs captured pipes, and headless `webbrowser` hijacks Textual
+
+PyInstaller does not bundle `libc.so.6`: a binary frozen on `ubuntu-24.04` (`glibc 2.39`)
+fails on Ubuntu 22.04 LTS, Debian 12, and RHEL 9. Linux CI therefore builds on
+`ubuntu-22.04`, requires `binutils` (`objdump`), and prints the maximum required
+`GLIBC_2.x` symbol version. On X11, `xclip` forks a background clipboard owner inheriting
+open stdout/stderr pipes — running it with `capture_output=True` hangs until timeout, so
+`copy_to_system_clipboard()` passes `stdout=DEVNULL, stderr=DEVNULL`. On headless Linux
+or SSH sessions with neither `DISPLAY` nor `WAYLAND_DISPLAY`, Python's `webbrowser.open()`
+can launch a text-mode browser (`lynx`/`w3m`) directly on top of Textual; `BuilderCapability`
+checks for a display or explicit `BROWSER` before calling it.
+
+### 13.6 macOS `.pkg` scripts must honor `$2` directly and update both `.zprofile` and `.zshrc`
+
+Opening a `.pkg` via Finder (`Installer.app`) may unpack into `/` (`/Library/Application Support`)
+and pass `$2 = "/"` even when `enable_currentUserHome="true"` is set, whereas CLI
+`installer -target CurrentUserHomeDirectory` unpacks into `$HOME/Library/Application Support`
+and passes `$2 = "$HOME"`. Rewriting `$2 = "/"` to `$HOME` inside `preinstall`/`postinstall`
+deleted the per-user copy and created a dangling `~/.local/bin/dti` symlink pointing at
+nothing. Additionally, IDE integrated terminals spawn non-login interactive `zsh` shells that
+read `~/.zshrc` rather than `~/.zprofile`.
+
+**Rule.** `preinstall.sh` and `postinstall.sh` derive the unpacked directory from `$2`
+directly (`/` -> `/Library/Application Support/...` + `/usr/local/bin/...`; `/Users/<name>`
+-> `~/Library/Application Support/...` + `~/.local/bin/...`), and per-user installs add the
+fenced PATH block to both `~/.zprofile` and `~/.zshrc`.
+
+### 13.7 Dot-sourcing `$script:Var` in PowerShell clobbers a caller's `param($Var)`
+
+`scripts/setup-signing.ps1` declares `param([string]$Publisher = '')` and dot-sources
+`scripts/lib/signing.ps1`, which set `$script:Publisher = 'CN=Developer Toolbox Inventory, O=DTI'`.
+Dot-sourcing runs in the caller's script scope, overwriting `$Publisher` from `''` to a
+non-empty string on every invocation — so `if ($Publisher)` ran unconditionally and rewrote
+the committed `.dti_configs/share.env` with Windows CRLF via `[IO.File]::WriteAllLines`,
+tripping `bump-version`'s dirty-tree check in `release.yml` once `.gitattributes` enforced
+`eol=lf`.
+
+**Rule.** Library defaults dot-sourced into scripts use a distinct name (`$script:DefaultPublisher`)
+that cannot collide with caller parameters, and `Set-EnvValue` writes LF via `WriteAllText`
+matching `.gitattributes`.
+
+### 13.8 Frozen macOS and Linux binaries inherit a build-host `OPENSSLDIR` with zero CA roots
+
+PyInstaller bundles built with Homebrew or `uv`'s standalone CPython embed the build
+runner's compile-time OpenSSL CA path (such as `/opt/homebrew/etc/openssl@3/cert.pem` or
+`/install/etc/ssl/cert.pem`). On a target Mac or Linux machine where that path does not
+exist, `ssl.create_default_context()` succeeds silently with `x509_ca == 0`, so every
+HTTPS call in `Check for Updates` fails with `[SSL: CERTIFICATE_VERIFY_FAILED] unable to
+get local issuer certificate`.
+
+**Rule.** `HttpReleaseFeed` and `HttpAssetDownload` build their TLS context through
+`build_ssl_context()`, which keeps strict verification (`CERT_REQUIRED`, hostname check
+enabled), preserves explicit `SSL_CERT_FILE`/`SSL_CERT_DIR` overrides, and loads the first
+readable OS root CA bundle (`/etc/ssl/cert.pem` on macOS, distro bundles on Linux)
+whenever OpenSSL's default store loaded zero CA certificates.
+
+
+
+

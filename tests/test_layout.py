@@ -36,7 +36,11 @@ from company_tui.infrastructure.window_shape import DEFAULT_PLAN, plan_from
 from company_tui.presentation.branding import APP_THEME, theme_from
 
 
-def _open(url: str, body: bytes | None = None):
+def _open(
+    url: str,
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+):
     """Reach our own loopback server, and refuse to reach anything else.
 
     Which is exactly what the `S310` audit is asking about, so the check here is a
@@ -44,10 +48,13 @@ def _open(url: str, body: bytes | None = None):
     """
     if not url.startswith("http://127.0.0.1:"):
         raise AssertionError(f"not this machine: {url}")
+    merged = {"Content-Type": "application/json"} if body is not None else {}
+    if headers:
+        merged.update(headers)
     request = urllib.request.Request(  # noqa: S310 - the scheme is checked above
         url,
         body,
-        {"Content-Type": "application/json"} if body is not None else {},
+        merged,
         method="POST" if body is not None else "GET",
     )
     return urllib.request.urlopen(request, timeout=5)  # noqa: S310 - and again here
@@ -342,7 +349,7 @@ class ThePageAndItsScript(unittest.TestCase):
 
     def test_changing_the_window_redraws_the_preview(self):
         wiring = SCRIPT[SCRIPT.index("doc.layout.window[key]"):]
-        self.assertTrue(wiring.startswith("doc.layout.window[key] = parseInt"))
+        self.assertTrue(wiring.startswith("doc.layout.window[key] = Number.isNaN(parsed)"))
         self.assertIn("drawPreview();", wiring[: wiring.index("}, \"number\")")])
 
     def test_the_preview_falls_back_rather_than_drawing_nothing(self):
@@ -566,7 +573,8 @@ class TheRestOfTheSettings(_Loop):
         document["scaffold"]["workspace_root"] = "~/work"
         document["updates"]["channel"] = "any"
         document["updates"]["repository"] = "acme/toolbox"
-        document["experimental"]["browser_view"] = True
+        document["updates"]["check_on_launch"] = False
+        document["experimental"]["browser_view"] = False
         self.assertEqual([], self._send(document)["problems"])
 
         held = self.server.settings
@@ -574,7 +582,8 @@ class TheRestOfTheSettings(_Loop):
         self.assertEqual("~/work", held.workspace_root)
         self.assertEqual("any", held.updates.channel)
         self.assertEqual("acme/toolbox", held.updates.repository)
-        self.assertTrue(held.browser_view)
+        self.assertFalse(held.updates.check_on_launch)
+        self.assertFalse(held.browser_view)
 
 
 class WhatCouldNotBeTaken(_Loop):
@@ -616,6 +625,25 @@ class WhatCouldNotBeTaken(_Loop):
                 _open(f"{self.base}/document?{self.query}", b"{}" + b" " * 300_000)
             self.assertEqual(413, caught.exception.code)
         self.assertEqual(Settings(), self.server.settings)
+
+    async def test_bad_bundle_prefix_and_repository_are_refused(self):
+        document = self._document()
+        document["scaffold"]["bundle_prefix"] = "not a bundle!"
+        document["updates"]["repository"] = "not-a-repo"
+        answer = self._send(document)
+        self.assertTrue(any("bundle_prefix" in one for one in answer["problems"]))
+        self.assertTrue(any("updates.repository" in one for one in answer["problems"]))
+        self.assertEqual(Settings().bundle_prefix, self.server.settings.bundle_prefix)
+        self.assertEqual(Settings().updates.repository, self.server.settings.updates.repository)
+
+    async def test_a_non_numeric_content_length_is_refused(self):
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            _open(
+                f"{self.base}/document?{self.query}",
+                b"{}",
+                headers={"Content-Length": "abc"},
+            )
+        self.assertEqual(400, caught.exception.code)
 
 
 class WhenItIsOver(_Loop):

@@ -79,6 +79,12 @@ class Option:
     refresh: "Refresh | None" = None
     """For a CHOICE whose values were fetched: how to fetch them again."""
 
+    allow_blank: bool = True
+    """For CHOICE options: whether leaving it untouched sends empty instead of default."""
+
+    transient: bool = False
+    """One-shot action toggles that reset to their default when a panel is run again."""
+
     @property
     def is_input(self) -> bool:
         return self.kind is not OptionKind.INFO

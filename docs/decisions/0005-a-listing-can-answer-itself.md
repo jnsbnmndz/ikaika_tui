@@ -1,7 +1,6 @@
 # 5. A listing can answer itself, and no command may find out whether it will
 
-> **Status: ACCEPTED (2026-09-16).** Protocol `domain/interactive.py`, countdown
-> `presentation/screens.py: PickScreen`, gate `templates/scripts.py: _list_view`.
+> **Status: ACCEPTED (2026-09-16), amended 2026-12-05** (`interactive_lists` and `timed_prompts` promoted to on by default; opt-out via `= false`). Protocol `domain/interactive.py`, countdown `presentation/screens.py: PickScreen`, gate `templates/scripts.py: _list_view`.
 
 ## Context
 
@@ -46,12 +45,14 @@ It dismisses with the default row's `id`, which travels back as an ordinary `@dt
 Not `None`: `None` is Esc, which the runner reads as "nothing is going to answer this" and
 kills the child. A timer that ran out has answered the question.
 
-### A second setting, and off it is taken out rather than passed along
+### A second setting, and off it is taken out rather than passed along (amended 2026-12-05)
 
-`timed_prompts` sits beside `interactive_lists` in `[experimental]`, off. Off, the gate
-wraps the view in `Untimed` and the `timeout` is gone from every listing before the screen
-sees one — rather than the screen being handed a flag it has to remember to check. One
-place decides, and what reaches the screen cannot disagree with it.
+`timed_prompts` sits beside `interactive_lists` in `[experimental]`, **on by default**
+(written to `dti.toml` only when explicitly set to `false`). Both remain two-key gated with
+the command's manifest (`"interactive": true` and explicit `timeout` + valid `default`).
+When turned off, the gate wraps the view in `Untimed` and the `timeout` is gone from every
+listing before the screen sees one — rather than the screen being handed a flag it has to
+remember to check. One place decides, and what reaches the screen cannot disagree with it.
 
 ### A command is never told whether its countdown is live
 

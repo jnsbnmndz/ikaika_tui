@@ -2,9 +2,11 @@
 
 > **Status: ACCEPTED (2026-09-18), amended 2026-09-19** to edit the whole settings
 > document, to hold named themes, to let the project being worked on override the
-> settings, and to edit that project's own commands. Layout `domain/layout.py`, page
-> `infrastructure/builder_page.py`, server `infrastructure/builder.py`, capability
-> `capabilities/builder.py`.
+> settings, and to edit that project's own commands, **and 2026-12-05** to include
+> `updates.check_on_launch`, validate `bundle_prefix` and `updates` fields through
+> `read_document`, and resolve `driven` roots for `dti.script.json`. Layout
+> `domain/layout.py`, page `infrastructure/builder_page.py`, server
+> `infrastructure/builder.py`, capability `capabilities/builder.py`.
 
 ## Context
 

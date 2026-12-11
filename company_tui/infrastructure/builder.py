@@ -278,7 +278,10 @@ class BuilderServer:
                 if path not in ("/document", "/commands"):
                     return self._missing()
 
-                length = int(self.headers.get("Content-Length") or 0)
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    return self._json({"problems": ["invalid Content-Length"]}, 400, close=True)
                 if length <= 0 or length > MAX_BODY:
                     read = self._discard(length)
                     return self._json(

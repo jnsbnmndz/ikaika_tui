@@ -1,9 +1,9 @@
 # 6. A command may be a place rather than a run, and the toolbox knows nothing about where
 
 > **Status: ACCEPTED (2026-09-18), amended 2026-09-18** with the detail pane and the
-> multi-line prompt. Protocol `domain/interactive.py`, screen
-> `presentation/browser_screen.py`, gate `templates/scripts.py: browses`, launch
-> `presentation/tui_console.py: browse`.
+> multi-line prompt, **and 2026-12-05** (`browser_view` promoted to on by default; opt-out
+> via `= false`). Protocol `domain/interactive.py`, screen `presentation/browser_screen.py`,
+> gate `templates/scripts.py: browses`, launch `presentation/tui_console.py: browse`.
 
 ## Context
 
@@ -68,12 +68,14 @@ Everything else in this view is a row or an action. `@dti:answer` with nothing a
 cancel, which is also what an empty answer is; the command cannot tell them apart and does
 not need to.
 
-### It is gated, and off it is an ordinary script
+### It is gated, and off it is an ordinary script (amended 2026-12-05)
 
-`browser_view` in `[experimental]`, off, beside `interactive_lists` and `timed_prompts`. Off
-— or on an older toolbox, or on a plain terminal — a `"view": "browser"` command runs with a
-form and a terminal: `@dti:view`, `@dti:status` and `@dti:ask` come back as ordinary output
-to be read by a person, and `@dti:rows` is the pick-list it always was. A row carrying only
+`browser_view` sits in `[experimental]`, **on by default** (written to `dti.toml` only when
+opted out to `false`), beside `interactive_lists` and `timed_prompts`. A command still has
+to declare `"view": "browser"` in its manifest before the browser opens. Off — or on an
+older toolbox, or on a plain terminal — a `"view": "browser"` command runs with a form and
+a terminal: `@dti:view`, `@dti:status` and `@dti:ask` come back as ordinary output to be
+read by a person, and `@dti:rows` is the pick-list it always was. A row carrying only
 `cells` is labelled by its first cell so that it is still legible there.
 
 ### The command is never told which surface it got

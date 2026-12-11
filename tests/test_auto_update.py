@@ -2,10 +2,12 @@
 
 import asyncio
 import os
+import ssl
 import subprocess
 import unittest
 import urllib.error
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -39,7 +41,10 @@ from company_tui.infrastructure.handover import (
     WindowsHandover,
 )
 from company_tui.infrastructure.release_feed import (
+    SYSTEM_CA_BUNDLES,
     HttpAssetDownload,
+    HttpReleaseFeed,
+    build_ssl_context,
     require_http,
 )
 from company_tui.infrastructure.update_state import FileUpdateState, state_path
@@ -536,7 +541,9 @@ class AssetNames(unittest.TestCase):
         self.assertEqual("dti.exe", _safe_name("..\\..\\dti.exe"))
 
     def test_an_empty_name_still_produces_a_filename(self):
-        self.assertEqual("update-setup.exe", _safe_name("   "))
+        from company_tui.domain.updates import default_installer_filename
+
+        self.assertEqual(default_installer_filename(), _safe_name("   "))
 
     def test_an_ordinary_name_is_untouched(self):
         self.assertEqual("dti-0.0.2-setup.exe", _safe_name("dti-0.0.2-setup.exe"))
@@ -870,3 +877,125 @@ class TheSchemeOfAUrlBeforeItIsOpened(unittest.TestCase):
             with self.assertRaises(urllib.error.URLError):
                 asyncio.run(HttpAssetDownload().fetch("file:///etc/passwd", target))
             self.assertFalse(target.exists(), "nothing may be written for a refused URL")
+
+
+class TheCertificateStoreInAFrozenBuild(unittest.TestCase):
+    """Frozen macOS/Linux binaries inherit a build-host OPENSSLDIR with zero CAs."""
+
+    class _FakeContext:
+        def __init__(self, initial_cas: int = 0, *, populated_by: set[str] | None = None,
+                     failing: set[str] | None = None) -> None:
+            self._cas = initial_cas
+            self._populated_by = populated_by or set()
+            self._failing = failing or set()
+            self.loaded: list[str] = []
+
+        def cert_store_stats(self) -> dict[str, int]:
+            return {"x509_ca": self._cas, "x509": self._cas, "crl": 0}
+
+        def load_verify_locations(self, *, cafile: str | None = None) -> None:
+            if cafile is None:
+                return
+            self.loaded.append(cafile)
+            if cafile in self._failing:
+                raise ssl.SSLError("bad bundle")
+            if cafile in self._populated_by:
+                self._cas = 123
+
+    def test_a_populated_default_context_is_returned_unchanged(self):
+        fake = self._FakeContext(initial_cas=100)
+        with TemporaryDirectory() as folder:
+            bundle = Path(folder) / "cert.pem"
+            bundle.write_text("x", encoding="utf-8")
+            result = build_ssl_context(
+                candidates=(str(bundle),),
+                default_context_factory=lambda: fake,
+                environ={},
+            )
+        self.assertIs(result, fake)
+        self.assertEqual([], fake.loaded)
+
+    def test_an_empty_context_skips_missing_bad_and_empty_bundles_until_one_loads_cas(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            missing = str(root / "missing.pem")
+            corrupt = root / "corrupt.pem"
+            corrupt.write_text("not a cert", encoding="utf-8")
+            empty = root / "empty.pem"
+            empty.write_text("", encoding="utf-8")
+            good = root / "good.pem"
+            good.write_text("valid", encoding="utf-8")
+            unused = root / "unused.pem"
+            unused.write_text("valid", encoding="utf-8")
+
+            fake = self._FakeContext(
+                initial_cas=0,
+                populated_by={str(good), str(unused)},
+                failing={str(corrupt)},
+            )
+            result = build_ssl_context(
+                candidates=(missing, str(corrupt), str(empty), str(good), str(unused)),
+                default_context_factory=lambda: fake,
+                environ={},
+            )
+        self.assertIs(result, fake)
+        self.assertEqual([str(corrupt), str(empty), str(good)], fake.loaded)
+        self.assertGreater(fake.cert_store_stats()["x509_ca"], 0)
+
+    def test_explicit_ssl_cert_dir_is_respected(self):
+        with TemporaryDirectory() as folder:
+            cert_dir = Path(folder) / "certs"
+            cert_dir.mkdir()
+            bundle = Path(folder) / "cert.pem"
+            bundle.write_text("valid", encoding="utf-8")
+            fake = self._FakeContext(initial_cas=0, populated_by={str(bundle)})
+            build_ssl_context(
+                candidates=(str(bundle),),
+                default_context_factory=lambda: fake,
+                environ={"SSL_CERT_DIR": str(cert_dir)},
+            )
+        self.assertEqual([], fake.loaded)
+
+    def test_real_empty_context_loads_host_ca_bundle_with_verification_enabled(self):
+        if not any(Path(bundle).is_file() for bundle in SYSTEM_CA_BUNDLES):
+            self.skipTest("host has no POSIX system CA bundle")
+        ctx = build_ssl_context(
+            default_context_factory=lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
+            environ={},
+        )
+        self.assertEqual(ssl.CERT_REQUIRED, ctx.verify_mode)
+        self.assertTrue(ctx.check_hostname)
+        self.assertGreater(ctx.cert_store_stats().get("x509_ca", 0), 0)
+
+    def test_feed_and_downloader_pass_the_ssl_context_to_urlopen(self):
+        sentinel = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        seen: list[ssl.SSLContext | None] = []
+
+        class _FakeResponse(BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                self.close()
+
+        def fake_urlopen(request, *, timeout=None, context=None):
+            seen.append(context)
+            if request.full_url.endswith("/releases"):
+                return _FakeResponse(b"[]")
+            return _FakeResponse(b"installer-bytes")
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            releases = asyncio.run(
+                HttpReleaseFeed(ssl_context=sentinel).releases(UpdateSource(repository="a/b"))
+            )
+            self.assertEqual((), releases)
+            with TemporaryDirectory() as folder:
+                target = Path(folder) / "dti.pkg"
+                written = asyncio.run(
+                    HttpAssetDownload(ssl_context=sentinel).fetch(
+                        "https://example.invalid/dti.pkg", target
+                    )
+                )
+                self.assertEqual(len(b"installer-bytes"), written)
+
+        self.assertEqual([sentinel, sentinel], seen)

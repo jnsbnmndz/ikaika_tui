@@ -11,7 +11,7 @@ Set-StrictMode -Version Latest
 
 $script:ConfigsDirName = '.dti_configs'
 $script:CertsDirName = 'certs'
-$script:Publisher = 'CN=Developer Toolbox Inventory, O=DTI'
+$script:DefaultPublisher = 'CN=Developer Toolbox Inventory, O=DTI'
 
 function Get-ConfigsDir {
     $dir = Join-Path (Get-RepoRoot) $script:ConfigsDirName
@@ -66,7 +66,7 @@ function Set-EnvValue([string]$Path, [string]$Key, [string]$Value) {
     if ($dir -and -not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
     }
-    [IO.File]::WriteAllLines($Path, $lines, (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($Path, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
 }
 
 function Get-ShareUrl([string]$Key, [string]$Variable) {
@@ -83,7 +83,7 @@ function Get-CertContext([switch]$Released) {
     $name = if ($Released) { 'release.pfx' } else { 'debug.pfx' }
     $shareKey = if ($Released) { 'share.cert' } else { 'share.debugCert' }
     $shareVar = if ($Released) { 'DTI_CERT_SHARE_URL' } else { 'DTI_DEBUG_CERT_SHARE_URL' }
-    $publisher = if ($share['publisher']) { $share['publisher'] } else { $script:Publisher }
+    $publisher = if ($share['publisher']) { $share['publisher'] } else { $script:DefaultPublisher }
 
     return @{
         Kind      = if ($Released) { 'release' } else { 'debug' }

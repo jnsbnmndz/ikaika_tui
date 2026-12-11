@@ -711,6 +711,7 @@ class TuiConsole(App):
             session = self._relocate(session)
             if session is None:
                 return None
+        rebuilt = False
         if not session.panel_open:
             session.load(
                 title,
@@ -720,7 +721,16 @@ class TuiConsole(App):
                 preview,
                 subtitle,
             )
-        self._attach_session(session)
+        else:
+            rebuilt = session.refresh_options(
+                title,
+                options,
+                trail or tuple(session.steps.values()),
+                refresh,
+                preview,
+                subtitle,
+            )
+        self._attach_session(session, rebuild=rebuilt)
 
         values = await session.wait_for_values()
         if values is None:
@@ -820,7 +830,7 @@ class TuiConsole(App):
         return False
 
 
-    def _attach_session(self, session: RunSession) -> None:
+    def _attach_session(self, session: RunSession, rebuild: bool = False) -> None:
         previous = self._attached
         if previous is not None and previous is not session:
             self._background(previous)
@@ -829,7 +839,7 @@ class TuiConsole(App):
 
         panel = self._panel
         if panel is not None and panel in self.screen_stack:
-            panel.show(session)
+            panel.show(session, rebuild=rebuild)
         else:
             self._panel = RunScreen(session, self._sessions)
             self.push_screen(self._panel)

@@ -1,9 +1,14 @@
-# Builds, and on request tags and publishes. Every step calls script.ps1 rather than
-# restating it in YAML, so there is one answer to what a release is and it can be
-# rehearsed locally.
+# Builds, and on request tags and publishes. Every step calls script.ps1 (Windows) or
+# script.sh (macOS/Linux) rather than restating it in YAML, so there is one answer to what a
+# release is and it can be rehearsed locally.
+#
+# Pipeline: prepare (ubuntu-22.04, full tag history) validates inputs/secrets and stages the
+# version bump; build-windows, build-macos, and build-linux then run in parallel on shallow
+# checkouts; publish runs only after all three succeed, commits/tags/pushes atomically, and
+# creates the GitHub Release once with every platform asset attached.
 #
 # `tag` is OFF by default, which makes a default run a rehearsal: the gate, a real signed
-# build, a real installer kept as an artifact, and nothing pushed or published.
+# build, real installers kept as artifacts, and nothing pushed or published.
 #
 # Switches are chosen in YAML so they arrive as literal tokens - never built up in
 # PowerShell and splatted. docs/pitfalls.md 7.1 is the release that died on it.
@@ -35,7 +40,7 @@ on:
         required: true
         default: false
       installer:
-        description: 'Also wrap the frozen app in the NSIS installer'
+        description: 'Also wrap the frozen app in the platform installer (NSIS on Windows, .pkg + .tar.gz on macOS, .tar.gz + .deb on Linux)'
         type: boolean
         required: true
         default: true
@@ -56,57 +61,141 @@ on:
         default: '0'
         options: ['0', '1', '2']
 
+permissions:
+  contents: read
+
 concurrency:
   group: release-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: windows-latest
-    timeout-minutes: 60
+  prepare:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
 
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+      name: ${{ steps.bump.outputs.name }}
+      tag: ${{ steps.bump.outputs.tag }}
 
     steps:
       - name: Refuse an impossible combination
         if: ${{ inputs.tag && !inputs.installer }}
-        shell: pwsh
+        shell: bash
         run: |
-          Write-Host 'tag = true needs installer = true.' -ForegroundColor Red
-          Write-Host 'The release is published with the installer as its only asset,' -ForegroundColor Yellow
-          Write-Host 'and with installer = false there would not be one.' -ForegroundColor Yellow
+          printf 'tag = true needs installer = true.\n' >&2
+          printf 'The release is published with platform installers as its assets, and with installer = false there would be none.\n' >&2
           exit 1
+
+      - name: Check signing secrets
+        if: ${{ inputs.sign }}
+        shell: bash
+        env:
+          DTI_CERT_PASSWORD: ${{ secrets.DTI_CERT_PASSWORD }}
+          DTI_CERT_SHARE_URL: ${{ secrets.DTI_CERT_SHARE_URL }}
+          DTI_DEBUG_CERT_SHARE_URL: ${{ secrets.DTI_DEBUG_CERT_SHARE_URL }}
+        run: |
+          missing=()
+          [ -z "${DTI_CERT_PASSWORD:-}" ] && missing+=('DTI_CERT_PASSWORD')
+          [ -z "${DTI_CERT_SHARE_URL:-}" ] && missing+=('DTI_CERT_SHARE_URL')
+          [ -z "${DTI_DEBUG_CERT_SHARE_URL:-}" ] && missing+=('DTI_DEBUG_CERT_SHARE_URL')
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf 'Not set on this repository: %s\n' "${missing[*]}" >&2
+            printf 'Set them, or run this workflow with sign = false.\n' >&2
+            exit 1
+          fi
 
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Identify the committer
+      - name: Compute and stage the version bump
+        id: bump
         shell: pwsh
         run: |
-          git config user.name  'github-actions[bot]'
-          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          ./script.ps1 bump-version -Bump ${{ inputs.bump }} -Yes ${{ inputs.released && '-Released' || '' }} ${{ inputs.tag && '-NoCommit' || '-WhatIf' }}
+          if ($LASTEXITCODE -ne 0) { throw 'bump-version failed' }
 
-      - name: Install NSIS
+          . ./scripts/lib/app-version.ps1
+          $built = Get-AppVersion
+          $planned = if ('${{ inputs.tag }}' -eq 'true') { $built } else { Resolve-NextVersion '${{ inputs.bump }}' }
+          $text = Format-AppVersion $built
+          $tag = Get-TagName $planned -Released:('${{ inputs.released }}' -eq 'true')
+          "version=$text"        | Out-File $env:GITHUB_OUTPUT -Append
+          "name=$($built.Name)"  | Out-File $env:GITHUB_OUTPUT -Append
+          "tag=$tag"             | Out-File $env:GITHUB_OUTPUT -Append
+
+      - name: Stage bumped version files
+        if: ${{ inputs.tag }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: version-bump
+          path: |
+            VERSION
+            pyproject.toml
+            uv.lock
+          if-no-files-found: error
+          retention-days: 1
+
+  build-windows:
+    needs: [prepare]
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Apply bumped version files
+        if: ${{ inputs.tag }}
+        uses: actions/download-artifact@v8
+        with:
+          name: version-bump
+          path: .
+
+      - name: Ensure NSIS is installed
         if: ${{ inputs.installer }}
         shell: pwsh
         run: |
-          choco install nsis --no-progress -y
-          if ($LASTEXITCODE -ne 0) { throw 'choco install nsis failed' }
+          $nsis = @(
+              (Get-Command makensis -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
+              "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+              "$env:ProgramFiles\NSIS\makensis.exe"
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+          if ($nsis) {
+              Write-Host "NSIS already installed: $nsis"
+          } else {
+              choco install nsis --no-progress -y
+              if ($LASTEXITCODE -ne 0) { throw 'choco install nsis failed' }
+          }
 
       - name: Locate the caches
         id: caches
         shell: pwsh
         run: |
+          $uv = ''
+          try {
+              if (Get-Command uv -ErrorAction SilentlyContinue) {
+                  $answer = & uv cache dir 2>$null
+                  if ($LASTEXITCODE -eq 0 -and $answer) { $uv = "$answer".Trim() }
+              }
+          } catch {
+              $uv = ''
+          }
+
           $pip = ''
           try {
               $answer = & python -m pip cache dir 2>$null
-              if ($LASTEXITCODE -eq 0) { $pip = "$answer".Trim() }
+              if ($LASTEXITCODE -eq 0 -and $answer) { $pip = "$answer".Trim() }
           } catch {
               $pip = ''
           }
-          "pip=$pip" | Out-File $env:GITHUB_OUTPUT -Append
+
+          $pyinstaller = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'pyinstaller' } else { '' }
+
+          $paths = @($uv, $pip, $pyinstaller) | Where-Object { $_ }
+          "paths<<CACHE_PATHS" | Out-File $env:GITHUB_OUTPUT -Append
+          if ($paths.Count) { $paths | Out-File $env:GITHUB_OUTPUT -Append }
+          "CACHE_PATHS" | Out-File $env:GITHUB_OUTPUT -Append
 
           $python = 'unknown'
           try {
@@ -117,26 +206,15 @@ jobs:
           }
           "python=$python" | Out-File $env:GITHUB_OUTPUT -Append
 
-          $pyinstaller = Join-Path $env:LOCALAPPDATA 'pyinstaller'
-          "pyinstaller=$pyinstaller" | Out-File $env:GITHUB_OUTPUT -Append
-
-      - name: Cache the downloads
-        if: ${{ steps.caches.outputs.pip != '' }}
+      - name: Cache the downloads and PyInstaller build cache
+        if: ${{ steps.caches.outputs.paths != '' }}
         uses: actions/cache@v6
         with:
-          path: ${{ steps.caches.outputs.pip }}
-          key: pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          path: ${{ steps.caches.outputs.paths }}
+          key: deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-${{ hashFiles('uv.lock', 'pyproject.toml') }}
           restore-keys: |
-            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-
-            pip-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
-
-      - name: Cache the PyInstaller build cache
-        uses: actions/cache@v6
-        with:
-          path: ${{ steps.caches.outputs.pyinstaller }}
-          key: pyinstaller-${{ runner.os }}-py${{ steps.caches.outputs.python }}-${{ hashFiles('uv.lock', 'pyproject.toml') }}
-          restore-keys: |
-            pyinstaller-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
 
       - name: Set up the environment
         shell: pwsh
@@ -153,30 +231,7 @@ jobs:
           DTI_CERT_PASSWORD: ${{ secrets.DTI_CERT_PASSWORD }}
           DTI_CERT_SHARE_URL: ${{ secrets.DTI_CERT_SHARE_URL }}
           DTI_DEBUG_CERT_SHARE_URL: ${{ secrets.DTI_DEBUG_CERT_SHARE_URL }}
-        run: |
-          $needed = 'DTI_CERT_PASSWORD', 'DTI_CERT_SHARE_URL', 'DTI_DEBUG_CERT_SHARE_URL'
-          $missing = @($needed | Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
-          if ($missing.Count) {
-            Write-Host "Not set on this repository: $($missing -join ', ')" -ForegroundColor Red
-            Write-Host 'Set them, or run this workflow with sign = false.' -ForegroundColor Yellow
-            exit 1
-          }
-          .\script.ps1 setup-signing -FetchOnly -Yes
-
-      - name: Bump the version and tag it
-        id: bump
-        shell: pwsh
-        run: |
-          .\script.ps1 bump-version -Bump ${{ inputs.bump }} -Yes ${{ inputs.released && '-Released' || '' }} ${{ !inputs.tag && '-WhatIf' || '' }}
-          if ($LASTEXITCODE -ne 0) { throw 'bump-version failed' }
-
-          . .\scripts\lib\app-version.ps1
-          $version = Get-AppVersion
-          $text = Format-AppVersion $version
-          $tag = Get-TagName $version -Released:('${{ inputs.released }}' -eq 'true')
-          "version=$text"   | Out-File $env:GITHUB_OUTPUT -Append
-          "name=$($version.Name)" | Out-File $env:GITHUB_OUTPUT -Append
-          "tag=$tag"        | Out-File $env:GITHUB_OUTPUT -Append
+        run: .\script.ps1 setup-signing -FetchOnly -Yes
 
       - name: Build the app
         shell: pwsh
@@ -189,13 +244,6 @@ jobs:
         run: |
           .\script.ps1 benchmark -NoBuild -Levels ${{ inputs.optimize }} -Runs 9 -UpdateReadme
           if ($LASTEXITCODE -ne 0) { throw 'benchmark failed' }
-          if ('${{ inputs.tag }}' -eq 'true') {
-            git add README.md
-            git commit --amend --no-edit
-            git tag -f '${{ steps.bump.outputs.tag }}'
-          } else {
-            Write-Host 'Rehearsal: README written, nothing committed.'
-          }
 
       - name: Build the installer
         if: ${{ inputs.installer }}
@@ -204,101 +252,422 @@ jobs:
           .\script.ps1 build-installer ${{ inputs.released && '-Released' || '' }} ${{ inputs.sign && '-Sign' || '' }}
           if ($LASTEXITCODE -ne 0) { throw 'build-installer failed' }
 
-      - name: Push the commit and the tag
+      - name: Stage Windows installer for publishing
+        if: ${{ inputs.tag && inputs.installer }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-windows-${{ needs.prepare.outputs.version }}
+          path: dist/*-setup*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Stage updated README for publishing
         if: ${{ inputs.tag }}
-        shell: pwsh
-        run: |
-          git push origin HEAD "${{ steps.bump.outputs.tag }}"
-          if ($LASTEXITCODE -ne 0) { throw 'the push failed' }
-
-      - name: Publish the release
-        if: ${{ inputs.tag }}
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = '${{ steps.bump.outputs.tag }}'
-          $text = '${{ steps.bump.outputs.version }}'
-          $official = '${{ inputs.released }}' -eq 'true'
-          $asset = Get-ChildItem 'dist' -Filter '*-setup*.exe' |
-              Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (-not $asset) { throw 'no installer in dist to publish' }
-
-          $signedNote = if ('${{ inputs.sign }}' -eq 'true') {
-              'Signed with the ' + $(if ($official) { 'release' } else { 'debug' }) + ' certificate.'
-          } else {
-              'Unsigned - Windows will report an unknown publisher.'
-          }
-
-          $notes = @(
-            "Version $text",
-            '',
-            $signedNote,
-            'Per-user install under %LOCALAPPDATA%\Programs - no administrator prompt.',
-            'Installing over an existing copy removes the old one first.'
-          ) -join "`n"
-
-          $generated = ''
-          $answer = & gh api "repos/$env:GITHUB_REPOSITORY/releases/generate-notes" `
-              -f tag_name=$tag 2>$null
-          if ($LASTEXITCODE -eq 0 -and $answer) {
-              try { $generated = ($answer | ConvertFrom-Json).body } catch { $generated = '' }
-          }
-          if ($generated) {
-              $notes = "$notes`n`n---`n`n$generated"
-              Write-Host 'Release notes: generated changelog appended.'
-          } else {
-              Write-Host 'Release notes: nothing generated (first release, or the API declined).'
-          }
-
-          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
-          $notes | Out-File $notesFile -Encoding utf8
-
-          $releaseArgs = @('release', 'create', $tag, $asset.FullName,
-                           '--title', "$text", '--notes-file', $notesFile)
-          if (-not $official) { $releaseArgs += '--prerelease' }
-          & gh @releaseArgs
-          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
-
-          Write-Host "Published $tag with $($asset.Name)"
-
-          @(
-            "## Published $tag",
-            '',
-            "| | |",
-            "|---|---|",
-            "| Version | ``$text`` |",
-            "| Tag | [``$tag``]($env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$tag) |",
-            "| Kind | $(if ($official) { 'official release' } else { 'prerelease (debug build)' }) |",
-            "| Signed | $(if ('${{ inputs.sign }}' -eq 'true') { 'yes' } else { 'no' }) |",
-            "| Installer | ``$($asset.Name)`` ($([math]::Round($asset.Length / 1MB, 1)) MB) |",
-            "| Notes | $(if ($generated) { 'custom + generated changelog' } else { 'custom only' }) |"
-          ) -join "`n" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-readme
+          path: README.md
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Keep the build from a rehearsal
         if: ${{ !inputs.tag && inputs.installer }}
         uses: actions/upload-artifact@v7
         with:
-          name: rehearsal-${{ steps.bump.outputs.version }}
+          name: rehearsal-windows-${{ needs.prepare.outputs.version }}
           path: dist/*-setup*.exe
           if-no-files-found: error
           retention-days: 14
 
-      - name: Say what the rehearsal did
-        if: ${{ always() && !inputs.tag }}
-        shell: pwsh
+  build-macos:
+    needs: [prepare]
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Apply bumped version files
+        if: ${{ inputs.tag }}
+        uses: actions/download-artifact@v8
+        with:
+          name: version-bump
+          path: .
+
+      - name: Locate the caches
+        id: caches
+        shell: bash
         run: |
-          $version = '${{ steps.bump.outputs.version }}'
-          $tag = '${{ steps.bump.outputs.tag }}'
-          @(
-            '## Rehearsal - nothing was published',
-            '',
-            "| | |",
-            "|---|---|",
-            "| Version built | ``$(if ($version) { $version } else { 'the bump did not get that far' })`` |",
-            "| Tag it would have cut | ``$(if ($tag) { $tag } else { '-' })`` |",
-            "| Signed | $(if ('${{ inputs.sign }}' -eq 'true') { 'yes' } else { 'no' }) |",
-            "| Installer | $(if ('${{ inputs.installer }}' -eq 'true') { 'built, kept as a run artifact for 14 days' } else { 'skipped' }) |",
-            '',
-            'Nothing was committed, tagged, pushed or published. Re-run with **tag** ticked to publish.'
-          ) -join "`n" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          source scripts/mac/lib/app-version.sh
+          uv_dir=""
+          if command -v uv >/dev/null 2>&1; then
+            uv_dir="$(uv cache dir 2>/dev/null || true)"
+          fi
+          py="$(resolve_python || true)"
+          pip_dir=""
+          py_ver="unknown"
+          if [ -n "$py" ]; then
+            pip_dir="$("$py" -m pip cache dir 2>/dev/null || true)"
+            py_ver="$("$py" -c 'import sys; sys.stdout.write(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || printf 'unknown')"
+          fi
+          pyi_dir="${HOME}/Library/Application Support/pyinstaller"
+          {
+            printf 'paths<<CACHE_PATHS\n'
+            [ -n "$uv_dir" ] && printf '%s\n' "$uv_dir"
+            [ -n "$pip_dir" ] && printf '%s\n' "$pip_dir"
+            printf '%s\n' "$pyi_dir"
+            printf 'CACHE_PATHS\n'
+            printf 'python=%s\n' "$py_ver"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache the downloads and PyInstaller build cache
+        if: ${{ steps.caches.outputs.paths != '' }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.caches.outputs.paths }}
+          key: deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          restore-keys: |
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
+
+      - name: Set up the environment
+        shell: bash
+        run: bash ./script.sh setup-dev-env --build --lint
+
+      - name: Check everything
+        shell: bash
+        run: bash ./script.sh check-all
+
+      - name: Build the app
+        shell: bash
+        run: bash ./script.sh build-app ${{ inputs.released && '--released' || '' }} ${{ inputs.clean && '--clean' || '' }} --optimize ${{ inputs.optimize }} ${{ inputs.python && format('--python {0}', inputs.python) || '' }}
+
+      - name: Benchmark startup
+        shell: bash
+        run: bash ./script.sh benchmark --no-build --levels ${{ inputs.optimize }} --runs 9
+
+      - name: Build the installer
+        if: ${{ inputs.installer }}
+        shell: bash
+        run: bash ./script.sh build-installer ${{ inputs.released && '--released' || '' }}
+
+      - name: Stage macOS installers for publishing
+        if: ${{ inputs.tag && inputs.installer }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-macos-${{ needs.prepare.outputs.version }}
+          path: |
+            dist/*-macos-*.pkg
+            dist/*-macos-*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Keep the macOS build from a rehearsal
+        if: ${{ !inputs.tag && inputs.installer }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rehearsal-macos-${{ needs.prepare.outputs.version }}
+          path: |
+            dist/*-macos-*.pkg
+            dist/*-macos-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  build-linux:
+    needs: [prepare]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Apply bumped version files
+        if: ${{ inputs.tag }}
+        uses: actions/download-artifact@v8
+        with:
+          name: version-bump
+          path: .
+
+      - name: Locate the caches
+        id: caches
+        shell: bash
+        run: |
+          source scripts/linux/lib/app-version.sh
+          uv_dir=""
+          if command -v uv >/dev/null 2>&1; then
+            uv_dir="$(uv cache dir 2>/dev/null || true)"
+          else
+            uv_dir="${XDG_CACHE_HOME:-$HOME/.cache}/uv"
+          fi
+          py="$(resolve_python || true)"
+          pip_dir=""
+          py_ver="unknown"
+          if [ -n "$py" ]; then
+            pip_dir="$("$py" -m pip cache dir 2>/dev/null || true)"
+            py_ver="$("$py" -c 'import sys; sys.stdout.write(".".join(map(str, sys.version_info[:3])))' 2>/dev/null || printf 'unknown')"
+          fi
+          pyi_dir="${HOME}/.cache/pyinstaller"
+          {
+            printf 'paths<<CACHE_PATHS\n'
+            [ -n "$uv_dir" ] && printf '%s\n' "$uv_dir"
+            [ -n "$pip_dir" ] && printf '%s\n' "$pip_dir"
+            printf '%s\n' "$pyi_dir"
+            printf 'CACHE_PATHS\n'
+            printf 'python=%s\n' "$py_ver"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache the downloads and PyInstaller build cache
+        if: ${{ steps.caches.outputs.paths != '' }}
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.caches.outputs.paths }}
+          key: deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          restore-keys: |
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-build-
+            deps-${{ runner.os }}-py${{ steps.caches.outputs.python }}-
+
+      - name: Set up the environment
+        shell: bash
+        run: bash ./script.sh setup-dev-env --build --lint
+
+      - name: Check everything
+        shell: bash
+        run: bash ./script.sh check-all
+
+      - name: Build the app
+        shell: bash
+        run: bash ./script.sh build-app ${{ inputs.released && '--released' || '' }} ${{ inputs.clean && '--clean' || '' }} --optimize ${{ inputs.optimize }} ${{ inputs.python && format('--python {0}', inputs.python) || '' }}
+
+      - name: Benchmark startup
+        shell: bash
+        run: bash ./script.sh benchmark --no-build --levels ${{ inputs.optimize }} --runs 9
+
+      - name: Build the installer
+        if: ${{ inputs.installer }}
+        shell: bash
+        run: bash ./script.sh build-installer --deb ${{ inputs.released && '--released' || '' }}
+
+      - name: Stage Linux installers for publishing
+        if: ${{ inputs.tag && inputs.installer }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-linux-${{ needs.prepare.outputs.version }}
+          path: |
+            dist/*-linux-*.tar.gz
+            dist/*-linux-*.tar.gz.sha256
+            dist/*.deb
+            dist/*.deb.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Keep the Linux build from a rehearsal
+        if: ${{ !inputs.tag && inputs.installer }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rehearsal-linux-${{ needs.prepare.outputs.version }}
+          path: |
+            dist/*-linux-*.tar.gz
+            dist/*-linux-*.tar.gz.sha256
+            dist/*.deb
+            dist/*.deb.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [prepare, build-windows, build-macos, build-linux]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout triggering branch
+        if: ${{ inputs.tag && inputs.installer }}
+        uses: actions/checkout@v7
+
+      - name: Download bumped version files
+        if: ${{ inputs.tag && inputs.installer }}
+        uses: actions/download-artifact@v8
+        with:
+          name: version-bump
+          path: .
+
+      - name: Download updated README
+        if: ${{ inputs.tag && inputs.installer }}
+        uses: actions/download-artifact@v8
+        with:
+          name: release-readme
+          path: .
+
+      - name: Download built installers
+        if: ${{ inputs.tag && inputs.installer }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: installers-*
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: true
+
+      - name: Commit, tag, and push the release
+        if: ${{ inputs.tag && inputs.installer }}
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION_TEXT: ${{ needs.prepare.outputs.version }}
+          OFFICIAL: ${{ inputs.released }}
+        run: |
+          asset_count="$(find "${RUNNER_TEMP}/release-assets" -type f | wc -l | tr -d ' ')"
+          if [ "$asset_count" -eq 0 ]; then
+            printf 'No staged installers found - refusing to commit or tag.\n' >&2
+            exit 1
+          fi
+
+          git config user.name  'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+
+          kind='debug build'
+          if [ "$OFFICIAL" = "true" ]; then
+            kind='official release'
+          fi
+
+          git add VERSION pyproject.toml uv.lock README.md
+          git commit -m "chore: release ${TAG}"
+          git tag -a "$TAG" -m "${kind} ${VERSION_TEXT}"
+          git push --atomic origin HEAD "$TAG"
+
+      - name: Publish the release atomically for all platforms
+        if: ${{ inputs.tag && inputs.installer }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION_TEXT: ${{ needs.prepare.outputs.version }}
+          OFFICIAL: ${{ inputs.released }}
+          SIGNED: ${{ inputs.sign }}
+        run: |
+          assets=()
+          while IFS= read -r file; do
+            [ -n "$file" ] && assets+=("$file")
+          done < <(find "${RUNNER_TEMP}/release-assets" -type f | sort)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            printf 'No staged installers found to publish.\n' >&2
+            exit 1
+          fi
+
+          if [ "$SIGNED" = "true" ]; then
+            if [ "$OFFICIAL" = "true" ]; then
+              win_sign='Signed with the release certificate.'
+            else
+              win_sign='Signed with the debug certificate.'
+            fi
+          else
+            win_sign='Unsigned - Windows will report an unknown publisher.'
+          fi
+
+          cmd_name='dti-debug'
+          if [ "$OFFICIAL" = "true" ]; then
+            cmd_name='dti'
+          fi
+
+          win_exe=''
+          mac_pkg=''
+          linux_tar=''
+          linux_deb=''
+          for file in "${assets[@]}"; do
+            base="$(basename "$file")"
+            case "$base" in
+              *-setup*.exe) win_exe="$base" ;;
+              *-macos-*.pkg) mac_pkg="$base" ;;
+              *-linux-*.tar.gz) linux_tar="$base" ;;
+              *.deb) linux_deb="$base" ;;
+            esac
+          done
+
+          enc_tag="${TAG//+/%2B}"
+          enc_mac_pkg="${mac_pkg//+/%2B}"
+          enc_linux_tar="${linux_tar//+/%2B}"
+          dl_base="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${enc_tag}"
+
+          notes_file="${RUNNER_TEMP}/release-notes.md"
+          {
+            printf 'Version %s\n\n' "$VERSION_TEXT"
+            printf '### Platforms & Installation\n\n'
+
+            printf '#### Windows\n'
+            printf -- '- Download `%s` — %s Per-user install under `%%LOCALAPPDATA%%\\Programs` (no administrator prompt); upgrading removes the previous copy first.\n\n' "${win_exe:-dti-setup.exe}" "$win_sign"
+
+            printf '#### macOS (Apple Silicon)\n'
+            printf 'Ad-hoc signed. Installing via `curl` avoids macOS browser Gatekeeper quarantine and requires no `sudo`:\n\n'
+            printf '```sh\n'
+            printf 'curl -fL -o /tmp/%s.pkg \\\n' "$cmd_name"
+            printf '  "%s/%s" \\\n' "$dl_base" "$enc_mac_pkg"
+            printf '  && installer -pkg /tmp/%s.pkg -target CurrentUserHomeDirectory \\\n' "$cmd_name"
+            printf '  && rm -f /tmp/%s.pkg\n' "$cmd_name"
+            printf '```\n\n'
+            printf 'Then open a new terminal (or reload your shell profile) and run `%s`.\n' "$cmd_name"
+            printf '*(PATH is added automatically for every detected shell: `zsh`, `bash`, `sh`/`dash`, `ksh`/`mksh`, `csh`/`tcsh`, `fish`, `pwsh`, `nu`, `elvish`, `xonsh`. If downloaded in a browser instead, clear quarantine first: `xattr -dr com.apple.quarantine ~/Downloads/%s`.)*\n\n' "${mac_pkg:-dti-macos.pkg}"
+
+            printf '#### Linux (`x86_64`, built on Ubuntu 22.04 / `glibc 2.35`)\n'
+            printf 'Per-user install under `~/.local/share` and `~/.local/bin` (no `sudo`; configures PATH for every detected shell):\n\n'
+            printf '```sh\n'
+            printf 'curl -fL -o /tmp/%s.tar.gz \\\n' "$cmd_name"
+            printf '  "%s/%s" \\\n' "$dl_base" "$enc_linux_tar"
+            printf '  && mkdir -p /tmp/%s-install && tar -xzf /tmp/%s.tar.gz -C /tmp/%s-install \\\n' "$cmd_name" "$cmd_name" "$cmd_name"
+            printf '  && /tmp/%s-install/*/install.sh && rm -rf /tmp/%s.tar.gz /tmp/%s-install\n' "$cmd_name" "$cmd_name" "$cmd_name"
+            printf '```\n\n'
+            if [ -n "$linux_deb" ]; then
+              printf 'Or install the `.deb` on Debian/Ubuntu: `sudo dpkg -i %s`.\n\n' "$linux_deb"
+            fi
+
+            printf 'A debug build installs beside the release build as `dti-debug` on all three platforms and shares `~/.dti`.\n'
+          } > "$notes_file"
+
+          generated="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f "tag_name=${TAG}" --jq '.body' 2>/dev/null || true)"
+          if [ -n "$generated" ]; then
+            printf '\n---\n\n%s\n' "$generated" >> "$notes_file"
+            printf 'Release notes: generated changelog appended.\n'
+          else
+            printf 'Release notes: nothing generated (first release, or the API declined).\n'
+          fi
+
+          release_args=(release create "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --title "$VERSION_TEXT" --notes-file "$notes_file")
+          if [ "$OFFICIAL" != "true" ]; then
+            release_args+=(--prerelease)
+          fi
+          gh "${release_args[@]}"
+
+          {
+            printf '## Published %s\n\n' "$TAG"
+            printf '| | |\n|---|---|\n'
+            printf '| Version | `%s` |\n' "$VERSION_TEXT"
+            printf '| Tag | [`%s`](%s/%s/releases/tag/%s) |\n' "$TAG" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$enc_tag"
+            printf '| Kind | %s |\n' "$( [ "$OFFICIAL" = "true" ] && printf 'official release' || printf 'prerelease (debug build)' )"
+            printf '| Windows signed | %s |\n' "$( [ "$SIGNED" = "true" ] && printf 'yes' || printf 'no' )"
+            printf '| Notes | %s |\n\n' "$( [ -n "$generated" ] && printf 'multi-platform + generated changelog' || printf 'multi-platform only' )"
+            printf '### Assets (%d)\n\n| File | Size |\n|---|---|\n' "${#assets[@]}"
+            for file in "${assets[@]}"; do
+              bytes="$(stat -c%s "$file")"
+              mb="$(awk -v b="$bytes" 'BEGIN { printf "%.1f MB", b / 1048576 }')"
+              printf '| `%s` | %s |\n' "$(basename "$file")" "$mb"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Say what the rehearsal did
+        if: ${{ !inputs.tag }}
+        shell: bash
+        env:
+          VERSION_TEXT: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SIGNED: ${{ inputs.sign }}
+          INSTALLER: ${{ inputs.installer }}
+        run: |
+          {
+            printf '## Rehearsal - nothing was published\n\n'
+            printf '| | |\n|---|---|\n'
+            printf '| Version built | `%s` |\n' "${VERSION_TEXT:-the bump did not get that far}"
+            printf '| Tag it would have cut | `%s` |\n' "${TAG:--}"
+            printf '| Platforms | Windows, macOS, Linux |\n'
+            printf '| Windows signed | %s |\n' "$( [ "$SIGNED" = "true" ] && printf 'yes' || printf 'no' )"
+            printf '| Installers | %s |\n\n' "$( [ "$INSTALLER" = "true" ] && printf 'built for all three platforms, kept as run artifacts for 14 days' || printf 'skipped' )"
+            printf 'Nothing was committed, tagged, pushed or published. Re-run with **tag** ticked to publish.\n'
+          } >> "$GITHUB_STEP_SUMMARY"

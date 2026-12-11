@@ -229,7 +229,9 @@ class RunSession:
         self.trail = tuple(trail)
         self.values = defaults_for(self.options)
         for option in self.options:
-            if option.kind in (OptionKind.CHOICE, OptionKind.MULTI) and option.choices:
+            if option.kind is OptionKind.MULTI and option.choices:
+                self.values[option.key] = ""
+            elif option.kind is OptionKind.CHOICE and option.choices and option.allow_blank:
                 self.values[option.key] = ""
         self.values.update(
             {
@@ -242,6 +244,57 @@ class RunSession:
         self.opened = True
         self._rearm()
         self._open_prompt()
+
+    def refresh_options(
+        self,
+        title: str,
+        options: Sequence[Option],
+        trail: Sequence[str] = (),
+        refresh: object = None,
+        preview: object = None,
+        subtitle: str = "",
+    ) -> bool:
+        """Update an open form's options on re-run, returning True if widgets must rebuild."""
+        incoming = tuple(options)
+        previous = {option.key: option for option in self.options}
+        changed = (
+            incoming != self.options
+            or title != self.title
+            or subtitle != self.subtitle
+        )
+        self.refresh_runner = refresh
+        self.preview_runner = preview
+        self.subtitle = subtitle
+        self.title = title
+        self.trail = tuple(trail)
+        self.options = incoming
+
+        updated = defaults_for(incoming)
+        for option in incoming:
+            if option.kind is OptionKind.MULTI and option.choices:
+                updated[option.key] = ""
+            elif option.kind is OptionKind.CHOICE and option.choices and option.allow_blank:
+                updated[option.key] = ""
+
+        for option in incoming:
+            if not option.is_input:
+                continue
+            if option.transient:
+                if self.values.get(option.key) != option.default:
+                    changed = True
+                updated[option.key] = option.default
+                continue
+            prior = previous.get(option.key)
+            if prior is not None and prior.default != option.default:
+                changed = True
+                updated[option.key] = option.default
+                continue
+            if option.key in self.values:
+                surviving = self._surviving(option.key, self.values[option.key])
+                if surviving != "" or option.allow_blank:
+                    updated[option.key] = surviving
+        self.values = updated
+        return changed
 
     def command_preview(self) -> str:
         """The command line these answers add up to, or `''` if nobody said how."""

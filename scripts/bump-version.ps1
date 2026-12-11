@@ -1,6 +1,6 @@
 # Releases this app: rewrites the version, commits it, and tags it.
 #
-#     .\script.ps1 bump-version -Bump patch|minor|major|keep [-Released] [-WhatIf] [-Yes]
+#     .\script.ps1 bump-version -Bump patch|minor|major|keep [-Released] [-WhatIf] [-NoCommit] [-Yes]
 #
 # The tag is the distribution, and the build number comes from the tags rather than from
 # VERSION - an installer compares it, so a reset makes an upgrade look older. Commits and
@@ -11,6 +11,7 @@ param(
     [string]$Bump = 'patch',
     [switch]$Released,
     [switch]$WhatIf,
+    [switch]$NoCommit,
     [switch]$Yes,
     [switch]$Help
 )
@@ -18,7 +19,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-. (Join-Path $PSScriptRoot 'lib\app-version.ps1')
+. (Join-Path $PSScriptRoot 'lib' 'app-version.ps1')
 
 if ($Help) {
     Write-Host ''
@@ -26,7 +27,7 @@ if ($Help) {
     Write-Host ''
     Write-Host '  Usage'
     Write-Host '    .\script.ps1 bump-version [-Bump major|minor|patch|keep|x.y.z]'
-    Write-Host '                              [-Released] [-WhatIf] [-Yes]'
+    Write-Host '                              [-Released] [-WhatIf] [-NoCommit] [-Yes]'
     Write-Host ''
     Write-Host '  VERSION holds x.y.z+n and is the single source; pyproject.toml is'
     Write-Host '  rewritten to match. The build number rises globally and comes from'
@@ -90,6 +91,12 @@ if (-not $Yes) {
 
 $touched = Set-AppVersion $next
 Write-Host "[4/5] Written: $(($touched | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')"
+
+if ($NoCommit) {
+    Write-Host "[5/5] -NoCommit: files written; nothing committed or tagged yet." -ForegroundColor DarkGray
+    Write-Host ''
+    exit 0
+}
 
 & git -C $root add -- $touched | Out-Null
 & git -C $root commit -q -m "chore: release $tag" | Out-Null

@@ -1,6 +1,6 @@
 # 4. The toolbox can install its own update, through a process that outlives it
 
-> **Status: ACCEPTED (2026-09-08), amended 2026-09-12.** Launch check `application/updates.py`, handover `infrastructure/handover.py`, badge and `Ctrl+U` in `presentation/`.
+> **Status: ACCEPTED (2026-09-08), amended 2026-09-12, 2026-12-05 (macOS handover), and 2026-12-06 (Linux handover and platform-aware update patterns).** Launch check `application/updates.py`, handover `infrastructure/handover.py`, badge and `Ctrl+U` in `presentation/`.
 
 ## Context
 
@@ -54,6 +54,26 @@ is now a `.ps1` written to `%TEMP%` at runtime with a `param()` block, logging b
 — removed on success, kept on failure. Generated rather than shipped, because a file the
 build packages is one whose fix can only reach a machine through the installer that is
 failing. `docs/pitfalls.md` 6.5.
+
+**macOS handover (amended 2026-12-05).** On `darwin`, `default_handover()` selects
+`MacOSHandover`, which follows the exact same pattern using `/bin/sh` and
+`start_new_session=True`: it writes a runtime script taking PID, timeout, installer path,
+and optional relaunch path as positional arguments, waits with `kill -0`, runs
+`/usr/sbin/installer -pkg <path> -target CurrentUserHomeDirectory` (falling back to
+`/usr/bin/open` on error) or extracts `.tar.gz`/`.tgz` into
+`~/Library/Application Support/<slug>`, deletes its log on success, and keeps it on failure.
+Default release asset patterns (`domain/updates.py: default_asset_pattern`) and accepted
+local installer suffixes (`is_installer_file`) follow the running OS and architecture
+(`*-setup*.exe` on Windows, `*-macos-arm64*.pkg` / `*-macos-x86_64*.pkg` on macOS,
+`*-linux-x86_64*.tar.gz` / `*-linux-arm64*.tar.gz` on Linux).
+
+**Linux handover (amended 2026-12-06).** On `linux`, `default_handover()` selects
+`LinuxHandover`, which spawns a detached `/bin/sh` waiter (`start_new_session=True`),
+waits with `kill -0`, extracts `.tar.gz`/`.tgz` into a temp directory, atomically swaps
+`${XDG_DATA_HOME:-~/.local/share}/{dti,dti-debug}` with rollback on error, updates
+`~/.local/bin/{dti,dti-debug}`, deletes its log on success, and keeps it on failure.
+When a frozen build runs from a non-writable system directory (e.g. a root-installed
+`.deb` under `/opt`), `LinuxHandover` refuses cleanly rather than shadowing it.
 
 ### Arming and quitting are one act, in that order
 
