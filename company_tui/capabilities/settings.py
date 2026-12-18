@@ -1,7 +1,7 @@
 """Editing the toolbox's own settings file from inside the toolbox."""
 
-import re
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from company_tui.application.template_registry import TemplatePackRegistry
@@ -14,6 +14,7 @@ from company_tui.domain.config import (
     ConfigScope,
     Settings,
     TemplateSource,
+    is_bundle_prefix,
 )
 from company_tui.domain.options import Option, OptionKind, OptionValues
 from company_tui.domain.script_config import ScriptCatalogue
@@ -36,7 +37,6 @@ CHECK_KEY = "check_"
 
 NOT_INSTALLED = "not installed — tick below to install it"
 
-BUNDLE_PREFIX_SHAPE = re.compile(r"^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$")
 NO_FILE_YET = "none yet — these are the built-in defaults"
 
 
@@ -109,7 +109,8 @@ class SettingsCapability(Capability):
                 label="Save to",
                 kind=OptionKind.CHOICE,
                 choices=tuple(scope.value for scope in self._config.scopes()),
-                default=ConfigScope.PROJECT.value,
+                default=self._config.active_scope(ConfigScope.PROJECT).value,
+                allow_blank=False,
                 help="project: beside this repository · user: this machine's default.",
             ),
             Option(
@@ -204,6 +205,7 @@ class SettingsCapability(Capability):
                         ),
                         kind=OptionKind.BOOLEAN,
                         default=False,
+                        transient=True,
                         help=(
                             "Done when this form is saved. Re-cloning replaces the copy "
                             "in the store, and anything edited there goes with it."
@@ -224,7 +226,7 @@ class SettingsCapability(Capability):
 
     async def _save(self, values: OptionValues) -> tuple[str, bool]:
         prefix = str(values.get(PREFIX_KEY, "")).strip()
-        if not BUNDLE_PREFIX_SHAPE.match(prefix):
+        if not is_bundle_prefix(prefix):
             return (
                 (
                     f"'{prefix}' is not a bundle prefix — use reverse-DNS, "
@@ -233,20 +235,27 @@ class SettingsCapability(Capability):
                 False,
             )
 
+        current = self._config.settings()
         scope = self._scope(values)
-        settings = Settings(
+        settings = replace(
+            current,
             workspace_root=str(values.get(WORKSPACE_KEY, "")).strip()
             or DEFAULT_WORKSPACE_ROOT,
             bundle_prefix=prefix,
-            templates=self._sources(values, URL_KEY, REF_KEY),
+            templates=self._sources(values, URL_KEY, REF_KEY, current.templates, "template"),
             scripts_root=str(values.get(SCRIPTS_ROOT_KEY, "")).strip()
             or DEFAULT_SCRIPTS_ROOT,
-            scripts=self._sources(values, SCRIPT_URL_KEY, SCRIPT_REF_KEY),
-            script_checks=self._checks(values),
+            scripts=self._sources(values, SCRIPT_URL_KEY, SCRIPT_REF_KEY, current.scripts, "script"),
+            script_checks=self._checks(values, current.script_checks),
         )
 
         self._console.write(f"Writing {self._config.location(scope)}...")
         path = self._config.save(settings, scope)
+        active = self._config.active_location()
+        if active is not None and active != path:
+            self._console.write(
+                f"Note: {active} still takes precedence over {path}."
+            )
 
         self._console.write(f"Workspace root: {settings.workspace_root}")
         self._console.write(f"Bundle prefix: {settings.bundle_prefix}")
@@ -277,31 +286,47 @@ class SettingsCapability(Capability):
                 broken.append(pack.info.name)
         return ", ".join(broken)
 
-    def _checks(self, values: OptionValues) -> dict[str, bool]:
-        return {
-            pack.info.key: bool(values.get(f"{CHECK_KEY}{pack.info.key}", True))
-            for pack in self._pack_registry.all()
-            if pack.script_source() is not None
-        }
+    def _checks(
+        self, values: OptionValues, existing: Mapping[str, bool]
+    ) -> dict[str, bool]:
+        checks = dict(existing)
+        for pack in self._pack_registry.all():
+            if pack.script_source() is None:
+                continue
+            checks[pack.info.key] = bool(values.get(f"{CHECK_KEY}{pack.info.key}", True))
+        return checks
 
     def _sources(
-        self, values: OptionValues, url_key: str, ref_key: str
+        self,
+        values: OptionValues,
+        url_key: str,
+        ref_key: str,
+        existing: Mapping[str, TemplateSource],
+        kind: str,
     ) -> dict[str, TemplateSource]:
-        sources: dict[str, TemplateSource] = {}
+        sources = dict(existing)
         for pack in self._pack_registry.all():
+            has_field = (
+                pack.template_source() is not None
+                if kind == "template"
+                else pack.script_source() is not None
+            )
+            if not has_field:
+                continue
             key = pack.info.key
             url = str(values.get(f"{url_key}{key}", "")).strip()
             if not url:
+                sources.pop(key, None)
                 continue
             sources[key] = TemplateSource(
                 url=url, ref=str(values.get(f"{ref_key}{key}", "")).strip()
             )
         return sources
 
-    @staticmethod
-    def _scope(values: OptionValues) -> ConfigScope:
+    def _scope(self, values: OptionValues) -> ConfigScope:
         chosen = str(values.get(SCOPE_KEY, "")).strip()
+        fallback = self._config.active_scope(ConfigScope.PROJECT)
         return next(
             (scope for scope in ConfigScope if scope.value == chosen),
-            ConfigScope.PROJECT,
+            fallback,
         )

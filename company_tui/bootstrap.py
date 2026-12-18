@@ -26,7 +26,7 @@ from company_tui.domain.scaffolding import ProjectFinalizer
 from company_tui.domain.updates import BUILD_UNKNOWN, build_kind
 from company_tui.infrastructure.config import FileConfig
 from company_tui.infrastructure.filesystem import LocalFileSystem
-from company_tui.infrastructure.handover import WindowsHandover
+from company_tui.infrastructure.handover import default_handover
 from company_tui.infrastructure.processes import LocalProcessRunner
 from company_tui.infrastructure.recent_file import FileRecentPaths
 from company_tui.infrastructure.release_feed import HttpAssetDownload, HttpReleaseFeed
@@ -52,10 +52,12 @@ def running_build() -> str:
     return build_kind(sys.executable)
 
 
-def _build_capability_registry(console: Ui) -> CapabilityRegistry:
+def _build_capability_registry(
+    console: Ui, config: FileConfig | None = None
+) -> CapabilityRegistry:
     file_system = LocalFileSystem()
     process_runner = LocalProcessRunner()
-    config = FileConfig()
+    config = config if config is not None else FileConfig()
     services = PackServices(
         console=console,
         file_system=file_system,
@@ -119,14 +121,14 @@ def create_application(console: PlainConsole) -> Application:
     return Application(console=console, registry=_build_capability_registry(console))
 
 
-def _build_update_watch() -> UpdateWatch:
+def _build_update_watch(config: FileConfig | None = None) -> UpdateWatch:
     """The launch-time check, with every piece of I/O behind a port."""
     return UpdateWatch(
-        config=FileConfig(),
+        config=config if config is not None else FileConfig(),
         feed=HttpReleaseFeed(),
         downloads=HttpAssetDownload(),
         state=FileUpdateState(state_path(running_build())),
-        handover=WindowsHandover(),
+        handover=default_handover(),
         version=APP_VERSION,
         cache=naming.store_dir() / CACHE_DIRECTORY,
         build=running_build(),
@@ -136,16 +138,17 @@ def _build_update_watch() -> UpdateWatch:
 def create_tui_console(start: str = "") -> TuiConsole:
     from company_tui.presentation.tui_console import TuiConsole
 
+    config = FileConfig()
     console = TuiConsole(
         workspace_label=Path.cwd().name,
         memory=FileSessionMemory(),
         workspace=str(Path.cwd().resolve()),
-        watch=_build_update_watch(),
+        watch=_build_update_watch(config),
         recent=FileRecentPaths(),
-        layout=FileConfig().layout(),
+        layout=config.layout(),
     )
     console.application = Application(
-        console=console, registry=_build_capability_registry(console)
+        console=console, registry=_build_capability_registry(console, config)
     )
     console.start_capability = start
     return console

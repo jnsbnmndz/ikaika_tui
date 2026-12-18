@@ -288,13 +288,13 @@ class _Config:
 class TheSettingTravels(unittest.TestCase):
     """`browser_view`, in the same places the other two go."""
 
-    def test_it_is_off_out_of_the_box(self):
-        self.assertFalse(Settings().browser_view)
+    def test_it_is_on_out_of_the_box(self):
+        self.assertTrue(Settings().browser_view)
 
-    def test_a_port_that_never_heard_of_it_answers_no(self):
+    def test_a_port_that_never_heard_of_it_answers_yes(self):
         from company_tui.domain.config import ConfigPort
 
-        self.assertFalse(ConfigPort.browser_view(object()))
+        self.assertTrue(ConfigPort.browser_view(object()))
 
     def test_the_document_carries_it_both_ways(self):
         for value in (True, False):
@@ -306,28 +306,28 @@ class TheSettingTravels(unittest.TestCase):
     def test_a_document_that_predates_it_keeps_what_is_set(self):
         document = write_document(Settings())
         del document["experimental"]["browser_view"]
-        read, problems = read_document(document, replace(Settings(), browser_view=True))
-        self.assertTrue(read.browser_view)
+        read, problems = read_document(document, replace(Settings(), browser_view=False))
+        self.assertFalse(read.browser_view)
         self.assertEqual((), problems)
 
     def test_a_value_that_is_not_a_boolean_is_reported_not_guessed(self):
         document = write_document(Settings())
         document["experimental"]["browser_view"] = "browser"
         read, problems = read_document(document, Settings())
-        self.assertFalse(read.browser_view)
+        self.assertTrue(read.browser_view)
         self.assertTrue(any("browser_view" in p for p in problems))
 
-    def test_the_settings_file_only_mentions_it_when_it_is_on(self):
+    def test_the_settings_file_only_mentions_it_when_it_is_off(self):
         self.assertNotIn("browser_view", render(Settings()))
-        self.assertIn("browser_view = true", render(replace(Settings(), browser_view=True)))
+        self.assertIn("browser_view = false", render(replace(Settings(), browser_view=False)))
 
     def test_all_three_share_one_section(self):
         written = render(
-            replace(Settings(), interactive_lists=True, timed_prompts=True, browser_view=True)
+            replace(Settings(), interactive_lists=False, timed_prompts=False, browser_view=False)
         )
         self.assertEqual(1, written.count("[experimental]"))
         for key in ("interactive_lists", "timed_prompts", "browser_view"):
-            self.assertIn(f"{key} = true", written)
+            self.assertIn(f"{key} = false", written)
 
     def test_advanced_names_the_same_key_the_settings_do(self):
         self.assertEqual("browser_view", BROWSER_KEY)

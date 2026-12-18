@@ -75,7 +75,7 @@ Write-Host ''
 Write-Host "[1/4] Signing setup for $root"
 
 if (-not (Test-Path -LiteralPath $shareEnv)) {
-    Set-EnvValue $shareEnv 'publisher' $script:Publisher
+    Set-EnvValue $shareEnv 'publisher' $script:DefaultPublisher
     Write-Host "      wrote a template at $($script:ConfigsDirName)\share.env" -ForegroundColor DarkGray
 }
 

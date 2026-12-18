@@ -17,7 +17,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-. (Join-Path $PSScriptRoot 'lib\app-version.ps1')
+. (Join-Path $PSScriptRoot 'lib' 'app-version.ps1')
 
 if ($Help) {
     Write-Host ''
@@ -39,7 +39,7 @@ if ($Help) {
 }
 
 $root = Get-RepoRoot
-$workflowDir = Join-Path $root '.github\workflows'
+$workflowDir = Join-Path $root '.github' 'workflows'
 
 if (-not (Test-Path -LiteralPath $workflowDir)) {
     Write-Host ''

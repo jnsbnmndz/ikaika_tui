@@ -14,9 +14,11 @@ are already under "Alternatives rejected".
 | [0002](0002-the-version-is-one-file.md) | The version is one file, and the gate is one command | ACCEPTED |
 | [0003](0003-a-share-link-is-a-secret.md) | A share link is a secret, and the checksum is what gets committed | ACCEPTED |
 | [0004](0004-the-toolbox-can-install-its-own-update.md) | The toolbox can install its own update, through a process that outlives it | ACCEPTED, amended |
-| [0005](0005-a-listing-can-answer-itself.md) | A listing can answer itself, and no command may find out whether it will | ACCEPTED |
+| [0005](0005-a-listing-can-answer-itself.md) | A listing can answer itself, and no command may find out whether it will | ACCEPTED, amended |
 | [0006](0006-a-command-may-be-a-place-rather-than-a-run.md) | A command may be a place rather than a run, and the toolbox knows nothing about where | ACCEPTED, amended |
 | [0007](0007-the-interface-is-arranged-in-a-browser.md) | The settings are edited in a browser, and the interface is designed in one | ACCEPTED, amended |
+| [0008](0008-macos-build-and-packaging.md) | macOS builds use one POSIX entry point and per-user `.pkg` + `.tar.gz` packaging | ACCEPTED |
+| [0009](0009-linux-build-and-packaging.md) | Linux builds share `./script.sh` and ship per-user XDG `.tar.gz` + optional `.deb` | ACCEPTED |
 
 Changing behaviour a record describes means updating it in the same change, or writing the
 superseding one. A record still arguing for the old behaviour is worse than no record.

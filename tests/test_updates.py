@@ -459,10 +459,12 @@ class RunningAnInstallerFromDisk(unittest.TestCase):
         message, ok = asyncio.run(capability._check({LOCAL_KEY: True, **values}))
         return message, ok, console, feed
 
-    def _installer(self, name="dti-0.2.1+15-setup.exe"):
+    def _installer(self, name=None):
+        from company_tui.domain.updates import default_installer_filename
+
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        target = Path(folder.name) / name
+        target = Path(folder.name) / (name or default_installer_filename())
         target.write_bytes(b"")
         return target
 

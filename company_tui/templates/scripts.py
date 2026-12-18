@@ -139,10 +139,7 @@ def stop_watching(pack_key: str, services: PackServices) -> Path:
 
 
 def _active_scope(services: PackServices) -> ConfigScope:
-    active = services.config.active_location()
-    if active is not None and active == services.config.location(ConfigScope.PROJECT):
-        return ConfigScope.PROJECT
-    return ConfigScope.USER
+    return services.config.active_scope(ConfigScope.USER)
 
 
 async def run_action(

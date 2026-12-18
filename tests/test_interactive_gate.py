@@ -121,8 +121,8 @@ class TheManifestHalf(unittest.TestCase):
 
 
 class TheSettingTravels(unittest.TestCase):
-    def test_it_is_off_out_of_the_box(self):
-        self.assertFalse(Settings().interactive_lists)
+    def test_it_is_on_out_of_the_box(self):
+        self.assertTrue(Settings().interactive_lists)
 
     def test_the_document_carries_it_both_ways(self):
         for value in (True, False):
@@ -134,22 +134,22 @@ class TheSettingTravels(unittest.TestCase):
     def test_a_document_that_predates_it_keeps_what_is_set(self):
         document = write_document(Settings())
         del document["experimental"]
-        read, problems = read_document(document, replace(Settings(), interactive_lists=True))
-        self.assertTrue(read.interactive_lists)
+        read, problems = read_document(document, replace(Settings(), interactive_lists=False))
+        self.assertFalse(read.interactive_lists)
         self.assertEqual((), problems)
 
     def test_a_value_that_is_not_a_boolean_is_reported_not_guessed(self):
         document = write_document(Settings())
         document["experimental"]["interactive_lists"] = "yes"
         read, problems = read_document(document, Settings())
-        self.assertFalse(read.interactive_lists)
+        self.assertTrue(read.interactive_lists)
         self.assertTrue(any("interactive_lists" in p for p in problems))
 
-    def test_the_settings_file_only_mentions_it_when_it_is_on(self):
+    def test_the_settings_file_only_mentions_it_when_it_is_off(self):
         self.assertNotIn("interactive_lists", render(Settings()))
         self.assertIn(
-            "interactive_lists = true",
-            render(replace(Settings(), interactive_lists=True)),
+            "interactive_lists = false",
+            render(replace(Settings(), interactive_lists=False)),
         )
 
     def test_advanced_names_the_same_key_the_settings_do(self):
@@ -159,8 +159,8 @@ class TheSettingTravels(unittest.TestCase):
 class TheOtherSettingTravels(unittest.TestCase):
     """`timed_prompts`, in the same three places and independent of the first."""
 
-    def test_it_is_off_out_of_the_box(self):
-        self.assertFalse(Settings().timed_prompts)
+    def test_it_is_on_out_of_the_box(self):
+        self.assertTrue(Settings().timed_prompts)
 
     def test_the_document_carries_it_both_ways(self):
         for value in (True, False):
@@ -172,30 +172,30 @@ class TheOtherSettingTravels(unittest.TestCase):
     def test_a_document_that_predates_it_keeps_what_is_set(self):
         document = write_document(Settings())
         del document["experimental"]["timed_prompts"]
-        read, problems = read_document(document, replace(Settings(), timed_prompts=True))
-        self.assertTrue(read.timed_prompts)
+        read, problems = read_document(document, replace(Settings(), timed_prompts=False))
+        self.assertFalse(read.timed_prompts)
         self.assertEqual((), problems)
 
     def test_a_value_that_is_not_a_boolean_is_reported_not_guessed(self):
         document = write_document(Settings())
         document["experimental"]["timed_prompts"] = 20
         read, problems = read_document(document, Settings())
-        self.assertFalse(read.timed_prompts)
+        self.assertTrue(read.timed_prompts)
         self.assertTrue(any("timed_prompts" in p for p in problems))
 
-    def test_the_settings_file_only_mentions_it_when_it_is_on(self):
+    def test_the_settings_file_only_mentions_it_when_it_is_off(self):
         self.assertNotIn("timed_prompts", render(Settings()))
         self.assertIn(
-            "timed_prompts = true", render(replace(Settings(), timed_prompts=True))
+            "timed_prompts = false", render(replace(Settings(), timed_prompts=False))
         )
 
     def test_either_flag_alone_still_writes_a_readable_section(self):
-        for flags in ({"interactive_lists": True}, {"timed_prompts": True},
-                      {"interactive_lists": True, "timed_prompts": True}):
+        for flags in ({"interactive_lists": False}, {"timed_prompts": False},
+                      {"interactive_lists": False, "timed_prompts": False}):
             written = render(replace(Settings(), **flags))
             self.assertEqual(1, written.count("[experimental]"), flags)
             for key in flags:
-                self.assertIn(f"{key} = true", written)
+                self.assertIn(f"{key} = false", written)
 
     def test_advanced_names_the_same_key_the_settings_do(self):
         self.assertEqual("timed_prompts", TIMED_KEY)

@@ -18,6 +18,9 @@ from company_tui.domain.updates import (
     UpdateState,
     UpdateStatePort,
     choose,
+    default_installer_filename,
+    installer_suffixes,
+    is_installer_file,
     parse_version,
 )
 from company_tui.presentation.ui import Ui
@@ -36,7 +39,7 @@ NOT_CONFIGURED = "not configured - set it in Advanced"
 
 NO_FILE_CHOSEN = "No installer chosen - browse for one, or untick the box to use the feed."
 NO_SUCH_FILE = "There is no file at {path}."
-NOT_AN_INSTALLER = "{name} is not a setup program - it has to be a .exe."
+NOT_AN_INSTALLER = "{name} is not a setup program - it has to be {expected}."
 """Refused rather than attempted."""
 
 UNKNOWN_BUILD_WARNING = (
@@ -270,7 +273,7 @@ class UpdatesCapability(Capability):
                 False,
             )
         folder = Path(str(values.get(FOLDER_KEY, "")).strip() or ".").expanduser()
-        target = folder / (release.asset_name or f"{release.tag}-setup.exe")
+        target = folder / (release.asset_name or default_installer_filename(release.tag))
 
         self._console.write(f"Downloading to {target}...")
         try:
@@ -297,8 +300,9 @@ class UpdatesCapability(Capability):
         target = Path(raw).expanduser()
         if not target.is_file():
             return (NO_SUCH_FILE.format(path=target), False)
-        if target.suffix.lower() != ".exe":
-            return (NOT_AN_INSTALLER.format(name=target.name), False)
+        if not is_installer_file(target.name):
+            expected = " or ".join(installer_suffixes())
+            return (NOT_AN_INSTALLER.format(name=target.name, expected=expected), False)
 
         self._console.write(f"Installer: {target}")
         self._console.write(UNKNOWN_BUILD_WARNING)

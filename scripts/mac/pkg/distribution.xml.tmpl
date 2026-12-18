@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>__TITLE__</title>
+    <options customize="never" require-scripts="false" hostArchitectures="__HOST_ARCHS__"/>
+    <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+    <choices-outline>
+        <line choice="default">
+            <line choice="__PKG_ID__"/>
+        </line>
+    </choices-outline>
+    <choice id="default"/>
+    <choice id="__PKG_ID__" visible="false">
+        <pkg-ref id="__PKG_ID__"/>
+    </choice>
+    <pkg-ref id="__PKG_ID__" version="__PKG_VER__" onConclusion="none">__COMP_PKG__</pkg-ref>
+</installer-gui-script>

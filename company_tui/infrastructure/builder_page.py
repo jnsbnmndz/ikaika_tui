@@ -63,8 +63,8 @@ PAGE = """<!DOCTYPE html>
 
     <section class="pane" data-tab="window">
       <h2>Window</h2>
-      <p class="hint">Pixels. The interface opens at the first pair and is held to the
-         second, and takes both up the next time it starts.</p>
+      <p class="hint">Pixels (Windows). The interface opens at the first pair and is held to
+         the second, and takes both up the next time it starts.</p>
       <div class="pairs" id="sizes"></div>
     </section>
 
@@ -114,8 +114,9 @@ PAGE = """<!DOCTYPE html>
     </section>
 
     <section class="pane" data-tab="experimental">
-      <h2>Experimental</h2>
-      <p class="hint">Off by default, and each needs the command to ask for it as well.</p>
+      <h2>Features</h2>
+      <p class="hint">On by default; untick to fall back to plain terminal output. Commands still
+         opt in via their manifest.</p>
       <ul class="rows" id="flags"></ul>
     </section>
   </div>
@@ -272,7 +273,7 @@ const make = (tag, props) => Object.assign(document.createElement(tag), props ||
 const TABS = [
   ["design", "Design"], ["menu", "Menu"], ["window", "Window"],
   ["workspace", "Workspace"], ["packs", "Packs"], ["commands", "Commands"],
-  ["updates", "Updates"], ["experimental", "Experimental"],
+  ["updates", "Updates"], ["experimental", "Features"],
 ];
 const FLAGS = [
   ["interactive_lists", "Interactive lists", "A command may hand over rows to pick from."],
@@ -327,6 +328,7 @@ async function push() {
     render();
     say("Some of that was not taken.");
   } else {
+    if (body.document) doc = body.document;
     say("Held.");
   }
 }
@@ -347,7 +349,8 @@ function render() {
   drawSwatches();
   drawCards();
   drawPairs($("sizes"), SIZES, doc.layout.window, (key, field) => {
-    doc.layout.window[key] = parseInt(field.value, 10) || doc.layout.window[key];
+    const parsed = parseInt(field.value, 10);
+    doc.layout.window[key] = Number.isNaN(parsed) ? field.value : parsed;
     drawPreview();
   }, "number");
   drawPairs($("scaffold"), PLACES, doc.scaffold, (key, field) => {
@@ -578,6 +581,18 @@ function drawUpdates() {
   pick.addEventListener("change", () => { doc.updates.channel = pick.value; push(); });
   wrap.append(make("span", { textContent: "Channel" }), pick);
   holder.append(wrap);
+
+  const launchWrap = make("label", { className: "watch" });
+  const launchBox = make("input", {
+    type: "checkbox",
+    checked: doc.updates.check_on_launch !== false,
+  });
+  launchBox.addEventListener("change", () => {
+    doc.updates.check_on_launch = launchBox.checked;
+    push();
+  });
+  launchWrap.append(launchBox, make("span", { textContent: "Check for updates on launch" }));
+  holder.append(launchWrap);
 }
 
 function drawFlags() {
@@ -585,7 +600,7 @@ function drawFlags() {
   list.textContent = "";
   FLAGS.forEach(([key, label, about]) => {
     const row = make("li");
-    const box = make("input", { type: "checkbox", checked: doc.experimental[key] === true });
+    const box = make("input", { type: "checkbox", checked: doc.experimental[key] !== false });
     box.addEventListener("change", () => { doc.experimental[key] = box.checked; push(); });
     const who = make("div", { className: "who" });
     who.append(make("b", { textContent: label }), make("span", { textContent: about }));

@@ -10,6 +10,7 @@ from company_tui.domain.config import (
     DEFAULT_WORKSPACE_ROOT,
     Settings,
     TemplateSource,
+    is_bundle_prefix,
 )
 from company_tui.domain.layout import read_layout, write_layout
 from company_tui.domain.updates import (
@@ -18,6 +19,7 @@ from company_tui.domain.updates import (
     CHANNELS,
     DEFAULT_API_BASE,
     DEFAULT_ASSET_PATTERN,
+    KNOWN_DEFAULT_ASSET_PATTERNS,
     UpdateSource,
 )
 
@@ -61,6 +63,7 @@ def write_document(settings: Settings) -> dict[str, Any]:
             "api_base": settings.updates.api_base,
             "channel": settings.updates.channel,
             "asset_pattern": settings.updates.asset_pattern,
+            "check_on_launch": settings.updates.check_on_launch,
         },
     }
 
@@ -93,11 +96,20 @@ def read_document(
         scaffold = None
     scaffold = scaffold or {}
 
+    raw_prefix = _text(scaffold, "bundle_prefix", current.bundle_prefix) or DEFAULT_BUNDLE_PREFIX
+    if is_bundle_prefix(raw_prefix):
+        bundle_prefix = raw_prefix
+    else:
+        problems.append(
+            f"scaffold.bundle_prefix '{raw_prefix}' is not reverse-DNS like "
+            f"{DEFAULT_BUNDLE_PREFIX}, so it was ignored"
+        )
+        bundle_prefix = current.bundle_prefix
+
     settings = Settings(
         workspace_root=_text(scaffold, "workspace_root", current.workspace_root)
         or DEFAULT_WORKSPACE_ROOT,
-        bundle_prefix=_text(scaffold, "bundle_prefix", current.bundle_prefix)
-        or DEFAULT_BUNDLE_PREFIX,
+        bundle_prefix=bundle_prefix,
         scripts_root=_text(scaffold, "scripts_root", current.scripts_root)
         or DEFAULT_SCRIPTS_ROOT,
         templates=_sources(document, "templates", current.templates, problems),
@@ -229,10 +241,40 @@ def _updates(
         else:
             problems.append("updates.include_prereleases is not true or false, so it was ignored")
 
+    check_on_launch = fallback.check_on_launch
+    if "check_on_launch" in section:
+        launch_flag = section.get("check_on_launch")
+        if isinstance(launch_flag, bool):
+            check_on_launch = launch_flag
+        else:
+            problems.append("updates.check_on_launch is not true or false, so it was ignored")
+
+    repository = _text(section, "repository", fallback.repository)
+    if repository:
+        repo_problem = UpdateSource(repository=repository, api_base=DEFAULT_API_BASE).problem
+        if repo_problem:
+            problems.append(f"updates.repository: {repo_problem}, so it was ignored")
+            repository = fallback.repository
+
+    api_base = _text(section, "api_base", fallback.api_base) or DEFAULT_API_BASE
+    api_problem = UpdateSource(repository="owner/name", api_base=api_base).problem
+    if api_problem:
+        problems.append(f"updates.api_base: {api_problem}, so it was ignored")
+        api_base = fallback.api_base
+
+    raw_pattern = _text(section, "asset_pattern", fallback.asset_pattern) or DEFAULT_ASSET_PATTERN
+    if (
+        raw_pattern in KNOWN_DEFAULT_ASSET_PATTERNS
+        and fallback.asset_pattern == DEFAULT_ASSET_PATTERN
+    ):
+        asset_pattern = DEFAULT_ASSET_PATTERN
+    else:
+        asset_pattern = raw_pattern
+
     return UpdateSource(
-        repository=_text(section, "repository", fallback.repository),
-        api_base=_text(section, "api_base", fallback.api_base) or DEFAULT_API_BASE,
+        repository=repository,
+        api_base=api_base,
         channel=channel,
-        asset_pattern=_text(section, "asset_pattern", fallback.asset_pattern)
-        or DEFAULT_ASSET_PATTERN,
+        asset_pattern=asset_pattern,
+        check_on_launch=check_on_launch,
     )

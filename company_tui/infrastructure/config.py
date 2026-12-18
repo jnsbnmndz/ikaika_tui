@@ -1,5 +1,6 @@
 """Settings read from and written to the toolbox's own TOML file."""
 
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -52,10 +53,18 @@ EXPERIMENTAL_SECTION = "experimental"
 HEADER = f"# {naming.APP_TITLE} settings."
 
 
+_BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
 def quote(value: str) -> str:
     """A TOML basic string. Windows paths are full of the one character that."""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
+
+
+def _toml_key(name: str) -> str:
+    """Bare when valid in a TOML table header, quoted otherwise."""
+    return name if _BARE_KEY.fullmatch(name) else quote(name)
 
 
 def render(settings: Settings) -> str:
@@ -80,16 +89,18 @@ def render(settings: Settings) -> str:
         update_lines.append(f"channel = {quote(updates.channel)}")
     if updates.asset_pattern.strip() and updates.asset_pattern.strip() != DEFAULT_ASSET_PATTERN:
         update_lines.append(f"asset_pattern = {quote(updates.asset_pattern.strip())}")
+    if not updates.check_on_launch:
+        update_lines.append("check_on_launch = false")
     if update_lines:
         lines += ["", f"[{UPDATES_SECTION}]", *update_lines]
 
     experimental = []
-    if settings.interactive_lists:
-        experimental.append("interactive_lists = true")
-    if settings.timed_prompts:
-        experimental.append("timed_prompts = true")
-    if settings.browser_view:
-        experimental.append("browser_view = true")
+    if not settings.interactive_lists:
+        experimental.append("interactive_lists = false")
+    if not settings.timed_prompts:
+        experimental.append("timed_prompts = false")
+    if not settings.browser_view:
+        experimental.append("browser_view = false")
     if experimental:
         lines += ["", f"[{EXPERIMENTAL_SECTION}]", *experimental]
 
@@ -99,7 +110,7 @@ def render(settings: Settings) -> str:
         source = settings.templates[key]
         if not source.url:
             continue
-        lines += ["", f"[{TEMPLATES_SECTION}.{key}]", f"url = {quote(source.url)}"]
+        lines += ["", f"[{TEMPLATES_SECTION}.{_toml_key(key)}]", f"url = {quote(source.url)}"]
         if source.ref:
             lines.append(f"ref = {quote(source.ref)}")
 
@@ -108,7 +119,7 @@ def render(settings: Settings) -> str:
         checked = settings.script_checks.get(key, True)
         if not source.url and checked:
             continue
-        lines += ["", f"[{SCRIPTS_SECTION}.{key}]"]
+        lines += ["", f"[{SCRIPTS_SECTION}.{_toml_key(key)}]"]
         if source.url:
             lines.append(f"url = {quote(source.url)}")
             if source.ref:
@@ -204,6 +215,9 @@ class FileConfig(ConfigPort):
             return (ConfigScope.PROJECT, ConfigScope.USER)
         return (ConfigScope.DRIVEN, ConfigScope.PROJECT, ConfigScope.USER)
 
+    def driven_root(self) -> Path | None:
+        return self._driven.parent if self._driven is not None else None
+
     @property
     def source(self) -> Path | None:
         self._loaded()
@@ -256,13 +270,13 @@ class FileConfig(ConfigPort):
         return CHANNEL_ANY if section.get("include_prereleases") is True else CHANNEL_OFFICIAL
 
     def interactive_lists(self) -> bool:
-        return self._section(EXPERIMENTAL_SECTION).get("interactive_lists") is True
+        return self._section(EXPERIMENTAL_SECTION).get("interactive_lists", True) is not False
 
     def timed_prompts(self) -> bool:
-        return self._section(EXPERIMENTAL_SECTION).get("timed_prompts") is True
+        return self._section(EXPERIMENTAL_SECTION).get("timed_prompts", True) is not False
 
     def browser_view(self) -> bool:
-        return self._section(EXPERIMENTAL_SECTION).get("browser_view") is True
+        return self._section(EXPERIMENTAL_SECTION).get("browser_view", True) is not False
 
     def layout(self) -> Layout:
         return read_layout(self._section(LAYOUT_SECTION))[0]
